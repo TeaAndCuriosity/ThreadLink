@@ -3,13 +3,52 @@ const DEFAULT_SETTINGS = {
   showMediaOverlay: true,
   bridgePort: 47321,
   extensions: [
-    "exe", "msi", "msix", "dmg", "deb", "rpm", "appimage",
-    "zip", "7z", "rar", "tar", "gz", "xz", "iso",
-    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
-    "mp4", "mkv", "webm", "mov", "avi",
-    "mp3", "flac", "wav", "aac", "ogg", "m4a"
+    "exe", "msi", "msix", "msixbundle", "appx", "apk", "dmg", "deb", "rpm", "appimage", "pkg", "bin", "run",
+    "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "xz", "zst", "iso", "img", "cab",
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "epub", "torrent",
+    "mp4", "mkv", "webm", "mov", "avi", "flv", "wmv", "m4v", "ts",
+    "mp3", "flac", "wav", "aac", "ogg", "opus", "m4a"
   ]
 };
+
+const MIME_EXT_MAP = {
+  "application/x-msdownload": "exe",
+  "application/vnd.microsoft.portable-executable": "exe",
+  "application/x-dosexec": "exe",
+  "application/x-msi": "msi",
+  "application/x-msix": "msix",
+  "application/vnd.android.package-archive": "apk",
+  "application/x-apple-diskimage": "dmg",
+  "application/vnd.debian.binary-package": "deb",
+  "application/x-rpm": "rpm",
+  "application/zip": "zip",
+  "application/x-zip-compressed": "zip",
+  "application/x-7z-compressed": "7z",
+  "application/x-rar-compressed": "rar",
+  "application/vnd.rar": "rar",
+  "application/x-tar": "tar",
+  "application/gzip": "gz",
+  "application/x-gzip": "gz",
+  "application/x-bzip2": "bz2",
+  "application/x-xz": "xz",
+  "application/zstd": "zst",
+  "application/x-iso9660-image": "iso",
+  "application/pdf": "pdf",
+  "application/x-bittorrent": "torrent",
+  "application/octet-stream": "bin"
+};
+
+const SKIP_DOWNLOAD_MIMES = new Set([
+  "text/html",
+  "application/xhtml+xml",
+  "application/json",
+  "text/plain",
+  "text/css",
+  "application/javascript",
+  "text/javascript"
+]);
+
+const handledDownloadIds = new Set();
 
 // Track detected direct media streams per tabId and cached format probes per URL
 const tabStreams = new Map();
@@ -34,20 +73,94 @@ function normalizeProbeKey(rawUrl) {
 
 async function getConfig() {
   const data = await chrome.storage.local.get(DEFAULT_SETTINGS);
+  const storedExts = Array.isArray(data.extensions) ? data.extensions : DEFAULT_SETTINGS.extensions;
+  const mergedExts = Array.from(new Set([...storedExts, ...DEFAULT_SETTINGS.extensions]));
   return {
     autoCapture: Boolean(data.autoCapture),
     showMediaOverlay: Boolean(data.showMediaOverlay),
     bridgePort: Number(data.bridgePort) || 47321,
-    extensions: Array.isArray(data.extensions) ? data.extensions : DEFAULT_SETTINGS.extensions
+    extensions: mergedExts
   };
 }
 
-function getFileExtension(url, filename) {
-  const source = (filename || url || "").split("?")[0].split("#")[0];
-  const lastSegment = source.split("/").pop() || "";
-  const dotIdx = lastSegment.lastIndexOf(".");
-  if (dotIdx < 0) return "";
-  return lastSegment.slice(dotIdx + 1).toLowerCase();
+function getExtFromName(name) {
+  if (!name) return "";
+  const base = String(name).split(/[\\/]/).pop().split("?")[0].split("#")[0].trim();
+  const dotIdx = base.lastIndexOf(".");
+  if (dotIdx <= 0 || dotIdx === base.length - 1) return "";
+  const ext = base.slice(dotIdx + 1).toLowerCase();
+  return /^[a-z0-9]{1,10}$/.test(ext) ? ext : "";
+}
+
+function extractNameFromUrl(rawUrl) {
+  if (!rawUrl) return "";
+  try {
+    const u = new URL(rawUrl);
+    const dispKeys = [
+      "response-content-disposition",
+      "rscd",
+      "content-disposition",
+      "filename",
+      "attname",
+      "file",
+      "download"
+    ];
+    for (const key of dispKeys) {
+      for (const [k, v] of u.searchParams.entries()) {
+        if (k.toLowerCase() !== key || !v) continue;
+        const utf8Match = v.match(/filename\*\s*=\s*(?:UTF-8''|utf-8'')?([^;\r\n]+)/i);
+        if (utf8Match?.[1]) {
+          try {
+            const decoded = decodeURIComponent(utf8Match[1].trim().replace(/^["']|["']$/g, ""));
+            if (getExtFromName(decoded)) return decoded.split(/[\\/]/).pop();
+          } catch {
+            // fallback below
+          }
+        }
+        const quotedMatch = v.match(/filename\s*=\s*"([^"]+)"/i) || v.match(/filename\s*=\s*([^;\r\n]+)/i);
+        if (quotedMatch?.[1]) {
+          const clean = quotedMatch[1].trim().replace(/^["']|["']$/g, "");
+          if (getExtFromName(clean)) return clean.split(/[\\/]/).pop();
+        }
+        if (getExtFromName(v)) {
+          return v.trim().split(/[\\/]/).pop();
+        }
+      }
+    }
+    const seg = decodeURIComponent(u.pathname.split("/").pop() || "");
+    if (getExtFromName(seg)) return seg;
+  } catch {
+    const clean = String(rawUrl).split("?")[0].split("#")[0].split("/").pop() || "";
+    if (getExtFromName(clean)) return clean;
+  }
+  return "";
+}
+
+function resolveDownloadMeta(item) {
+  const itemBase = item.filename ? String(item.filename).split(/[\\/]/).pop() : "";
+  const finalUrlName = extractNameFromUrl(item.finalUrl);
+  const origUrlName = extractNameFromUrl(item.url);
+
+  const resolvedFileName =
+    (getExtFromName(itemBase) && itemBase) ||
+    finalUrlName ||
+    origUrlName ||
+    itemBase ||
+    "";
+
+  const mimeClean = (item.mime || "").split(";")[0].trim().toLowerCase();
+  let ext =
+    getExtFromName(itemBase) ||
+    getExtFromName(finalUrlName) ||
+    getExtFromName(origUrlName) ||
+    MIME_EXT_MAP[mimeClean] ||
+    "";
+
+  if (!ext && (mimeClean.startsWith("video/") || mimeClean.startsWith("audio/"))) {
+    ext = mimeClean.split("/")[1]?.replace(/^x-/, "").toLowerCase() || "";
+  }
+
+  return { ext, fileName: resolvedFileName || undefined, mimeClean };
 }
 
 function formatSize(bytes) {
@@ -215,44 +328,76 @@ chrome.webRequest.onHeadersReceived.addListener(
 
 // Intercept browser downloads when autoCapture is enabled & Thread Link is reachable
 async function handleInterceptedDownload(item, suggest) {
+  const releaseSuggest = () => {
+    if (!suggest) return;
+    try {
+      suggest();
+    } catch {
+      // Ignore if already called
+    }
+  };
+
+  if (!item || item.byExtensionId === chrome.runtime.id || handledDownloadIds.has(item.id)) {
+    releaseSuggest();
+    return;
+  }
+
   const targetUrl = item.finalUrl || item.url;
-  if (!targetUrl || (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://"))) {
-    if (suggest) suggest();
+  if (
+    !targetUrl ||
+    (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://")) ||
+    targetUrl.startsWith("http://127.0.0.1:") ||
+    targetUrl.startsWith("http://localhost:")
+  ) {
+    releaseSuggest();
     return;
   }
 
   const cfg = await getConfig();
   if (!cfg.autoCapture) {
-    if (suggest) suggest();
+    releaseSuggest();
     return;
   }
 
-  const ext = getFileExtension(targetUrl, item.filename);
-  if (!ext || !cfg.extensions.includes(ext)) {
-    if (suggest) suggest();
+  const { ext, fileName, mimeClean } = resolveDownloadMeta(item);
+  if (SKIP_DOWNLOAD_MIMES.has(mimeClean) && (!ext || !cfg.extensions.includes(ext))) {
+    releaseSuggest();
+    return;
+  }
+
+  const matchesExt = Boolean(ext && cfg.extensions.includes(ext));
+  const matchesBinaryMime = Boolean(MIME_EXT_MAP[mimeClean]) || mimeClean.startsWith("video/") || mimeClean.startsWith("audio/");
+  if (!matchesExt && !matchesBinaryMime) {
+    releaseSuggest();
     return;
   }
 
   const online = await checkBridgeOnline(cfg.bridgePort);
   if (!online) {
-    if (suggest) suggest();
+    releaseSuggest();
     void updateBadge();
     return;
   }
 
+  handledDownloadIds.add(item.id);
+  setTimeout(() => handledDownloadIds.delete(item.id), 15000);
+
   try {
+    await chrome.downloads.pause(item.id).catch(() => {});
     await sendToThreadLink({
       url: targetUrl,
-      fileName: item.filename || undefined,
+      fileName,
       sizeBytes: item.fileSize > 0 ? item.fileSize : undefined,
       referrer: item.referrer || undefined,
       mode: "confirm_download",
       isMedia: false
     });
-    await chrome.downloads.cancel(item.id);
-    await chrome.downloads.erase({ id: item.id });
+    releaseSuggest();
+    await chrome.downloads.cancel(item.id).catch(() => {});
+    await chrome.downloads.erase({ id: item.id }).catch(() => {});
   } catch {
-    if (suggest) suggest();
+    await chrome.downloads.resume(item.id).catch(() => {});
+    releaseSuggest();
   }
 }
 
