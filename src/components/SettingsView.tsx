@@ -4,7 +4,6 @@ import {
   AddRegular,
   ArrowDownloadRegular,
   ArrowSyncRegular,
-  CheckmarkCircleRegular,
   ColorRegular,
   FolderRegular,
   InfoRegular,
@@ -14,9 +13,9 @@ import {
 } from "@fluentui/react-icons";
 import { APP_CONFIG } from "../config/appConfig";
 import BrandLogo from "./BrandLogo";
+import UpdateCheckView from "./UpdateCheckView";
 import { downloadClient } from "../services/downloadClient";
 import {
-  formatBytes,
   getSpeedUnit,
   setStoredSpeedUnit,
   type SpeedUnit,
@@ -30,7 +29,6 @@ import type {
   IconPackManifest,
   ThemePreference,
   UpdateCheckResult,
-  UpdateProgressPayload,
 } from "../types";
 
 const ACCENT_SWATCHES: { id: AccentColor; label: string; color: string }[] = [
@@ -156,11 +154,8 @@ export default function SettingsView({
   const [packsDir, setPacksDir] = useState("");
   const [packError, setPackError] = useState<string | null>(null);
   const [runtimeInfo, setRuntimeInfo] = useState<AppRuntimeInfo | null>(null);
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
-  const [updateError, setUpdateError] = useState<string | null>(null);
-  const [installingUpdate, setInstallingUpdate] = useState(false);
-  const [updateProgress, setUpdateProgress] = useState<UpdateProgressPayload | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
 
   const presetFonts = ["Manrope", "Segoe UI", "Inter", "Cascadia Mono", "Georgia"];
   const isCustomFont = !presetFonts.includes(settings.fontFamily || "Manrope");
@@ -186,12 +181,12 @@ export default function SettingsView({
 
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
-    let unsubProgress: (() => void) | undefined;
+    let unsubChecked: (() => void) | undefined;
     let unsubTab: (() => void) | undefined;
-    void listen<UpdateProgressPayload>("updater://progress", (e) => {
-      setUpdateProgress(e.payload);
+    void listen<UpdateCheckResult>("updater://checked", (e) => {
+      setUpdateInfo(e.payload);
     }).then((fn) => {
-      unsubProgress = fn;
+      unsubChecked = fn;
     });
     void listen<SettingsTabId>("options://select-tab", (e) => {
       setActiveTab(e.payload);
@@ -199,42 +194,28 @@ export default function SettingsView({
       unsubTab = fn;
     });
     return () => {
-      unsubProgress?.();
+      unsubChecked?.();
       unsubTab?.();
     };
   }, []);
 
-  const handleCheckUpdates = async () => {
-    setCheckingUpdate(true);
-    setUpdateError(null);
-    try {
-      const res = await downloadClient.checkForUpdates(
-        settings.betaUpdates !== false,
-      );
-      setUpdateInfo(res);
-    } catch (err) {
-      setUpdateError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setCheckingUpdate(false);
-    }
-  };
-
-  const handleInstallUpdate = async () => {
-    setInstallingUpdate(true);
-    setUpdateError(null);
-    setUpdateProgress({
-      stage: "downloading",
-      downloadedBytes: 0,
-      totalBytes: updateInfo?.assetSize ?? 0,
-      message: "Preparing update download...",
-    });
-    try {
-      await downloadClient.downloadAndInstallUpdate(
-        settings.betaUpdates !== false,
-      );
-    } catch (err) {
-      setUpdateError(err instanceof Error ? err.message : String(err));
-      setInstallingUpdate(false);
+  const handleOpenUpdateWindow = async () => {
+    const betaEnabled = settings.betaUpdates !== false;
+    if ("__TAURI_INTERNALS__" in window) {
+      await downloadClient.openSubwindow({
+        label: "update-check",
+        title: "Software Update",
+        width: 440,
+        height: 290,
+        minWidth: 400,
+        minHeight: 240,
+        resizable: false,
+      });
+      window.setTimeout(() => {
+        void emit("updater://check-now", { betaEnabled });
+      }, 160);
+    } else {
+      setUpdateModalOpen(true);
     }
   };
 
@@ -909,22 +890,14 @@ export default function SettingsView({
                     gap: 12,
                   }}
                 >
-                  <BrandLogo size={38} />
-                  <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                      <span className="settings-row-title">
-                        {APP_CONFIG.brandName} v{APP_CONFIG.versionLabel}
-                      </span>
-                      <span className="tl-beta-pill">
-                        {APP_CONFIG.version}
-                      </span>
-                      {runtimeInfo && (
-                        <span className="tl-edition-pill">
-                          {runtimeInfo.edition}
-                        </span>
-                      )}
-                    </div>
-                    <span className="settings-row-desc">{APP_CONFIG.tagline}</span>
+                  <BrandLogo size={36} />
+                  <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                    <span className="settings-row-title">
+                      {APP_CONFIG.brandName}
+                    </span>
+                    <span className="settings-row-desc">
+                      Version {APP_CONFIG.versionLabel} — {APP_CONFIG.tagline}
+                    </span>
                   </div>
                 </div>
                 <div className="settings-row-control">
@@ -947,95 +920,28 @@ export default function SettingsView({
                   <span className="settings-row-desc">
                     {updateInfo
                       ? updateInfo.updateAvailable
-                        ? `Update available: ${updateInfo.releaseName} (${updateInfo.tagName})${updateInfo.assetSize > 0 ? ` · ${formatBytes(updateInfo.assetSize)}` : ""}`
-                        : `You are up to date (${updateInfo.currentVersion} · ${updateInfo.edition} Edition).`
-                      : "Checks GitHub Releases for new Portable ZIPs or All-in-One Setup installers."}
+                        ? `Update available: ${updateInfo.tagName}`
+                        : `You are up to date (Version ${APP_CONFIG.versionLabel}).`
+                      : "Check GitHub Releases for available updates."}
                   </span>
                 </div>
-                <div className="settings-row-control" style={{ display: "flex", gap: 8 }}>
-                  {updateInfo?.updateAvailable && updateInfo.downloadUrl && (
-                    <button
-                      type="button"
-                      className="primary-btn compact-btn"
-                      disabled={installingUpdate}
-                      onClick={() => void handleInstallUpdate()}
-                    >
-                      <ArrowDownloadRegular />
-                      <span>
-                        {installingUpdate ? "Updating..." : "Download & Install"}
-                      </span>
-                    </button>
-                  )}
+                <div className="settings-row-control">
                   <button
                     type="button"
                     className="shell-pill-secondary kv-rect-btn"
-                    disabled={checkingUpdate || installingUpdate}
-                    onClick={() => void handleCheckUpdates()}
+                    onClick={() => void handleOpenUpdateWindow()}
                   >
                     <ArrowSyncRegular />
-                    <span>
-                      {checkingUpdate ? "Checking..." : "Check for Updates"}
-                    </span>
+                    <span>Check for Updates</span>
                   </button>
                 </div>
               </div>
-
-              {installingUpdate && updateProgress && (
-                <div className="settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 6 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}>
-                    <span>{updateProgress.message}</span>
-                    <span className="mono-sm">
-                      {updateProgress.totalBytes > 0
-                        ? `${formatBytes(updateProgress.downloadedBytes)} / ${formatBytes(updateProgress.totalBytes)}`
-                        : formatBytes(updateProgress.downloadedBytes)}
-                    </span>
-                  </div>
-                  <div className="tl-update-track">
-                    <div
-                      className="tl-update-fill"
-                      style={{
-                        width:
-                          updateProgress.totalBytes > 0
-                            ? `${Math.min(100, Math.round((updateProgress.downloadedBytes / updateProgress.totalBytes) * 100))}%`
-                            : "35%",
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {updateError && (
-                <div className="settings-row">
-                  <span style={{ fontSize: 12, color: "var(--error)" }}>
-                    {updateError}
-                  </span>
-                </div>
-              )}
-
-              {updateInfo?.updateAvailable && updateInfo.releaseNotes && (
-                <div className="settings-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 6 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span className="settings-row-title" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                      <CheckmarkCircleRegular style={{ color: "var(--accent)" }} />
-                      Release Notes ({updateInfo.tagName})
-                    </span>
-                    <button
-                      type="button"
-                      className="cat-loc-reset-btn"
-                      onClick={() => void downloadClient.openExternalUrl(updateInfo.htmlUrl)}
-                    >
-                      Open on GitHub
-                    </button>
-                  </div>
-                  <pre className="tl-release-notes">{updateInfo.releaseNotes}</pre>
-                </div>
-              )}
 
               <div className="settings-row">
                 <div className="settings-row-copy">
                   <span className="settings-row-title">Beta Release Channel</span>
                   <span className="settings-row-desc">
-                    Receive public beta updates (0.1.0-beta.x) before stable releases.
+                    Receive public beta updates automatically, or turn off to update only on stable releases.
                   </span>
                 </div>
                 <div className="settings-row-control">
@@ -1097,23 +1003,39 @@ export default function SettingsView({
                 </div>
               </div>
               {runtimeInfo && (
-                <>
-                  <div className="settings-row">
-                    <div className="settings-row-copy">
-                      <span className="settings-row-title">Data Storage Directory</span>
-                      <span className="settings-row-desc" style={{ wordBreak: "break-all" }}>
-                        {runtimeInfo.isPortable
-                          ? `Portable folder active — ${runtimeInfo.dataDir}`
-                          : runtimeInfo.dataDir}
-                      </span>
-                    </div>
+                <div className="settings-row">
+                  <div className="settings-row-copy">
+                    <span className="settings-row-title">Data Storage Directory</span>
+                    <span className="settings-row-desc" style={{ wordBreak: "break-all" }}>
+                      {runtimeInfo.isPortable
+                        ? `Portable folder active — ${runtimeInfo.dataDir}`
+                        : runtimeInfo.dataDir}
+                    </span>
                   </div>
-                </>
+                </div>
               )}
             </div>
           </div>
         )}
       </div>
+
+      {updateModalOpen && (
+        <div
+          className="tl-modal-backdrop"
+          onMouseDown={() => setUpdateModalOpen(false)}
+        >
+          <div
+            className="tl-idmdlg fluent-card"
+            style={{ width: 440, maxWidth: "92vw", padding: 16 }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <UpdateCheckView
+              betaEnabled={settings.betaUpdates !== false}
+              onClose={() => setUpdateModalOpen(false)}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

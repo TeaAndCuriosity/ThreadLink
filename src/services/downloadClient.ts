@@ -406,15 +406,17 @@ export const downloadClient = {
   async getRuntimeInfo(): Promise<AppRuntimeInfo> {
     if (!isTauriRuntime()) {
       return {
-        version: "0.1.0-beta.1",
+        version: "0.1.0-beta.2",
         releaseChannel: "Public Beta",
         isPortable: false,
+        isStore: false,
         edition: "Web Preview",
         exeDir: ".",
         dataDir: "AppData/ThreadLink",
         osLabel: "Browser",
         isLegacyWindows: false,
         repoUrl: "https://github.com/TeaAndCuriosity/ThreadLink",
+        storeUrl: "https://apps.microsoft.com/detail/9PFF8G3PQ4C0",
       };
     }
     return invoke<AppRuntimeInfo>("get_runtime_info");
@@ -423,11 +425,11 @@ export const downloadClient = {
   async checkForUpdates(includeBeta: boolean): Promise<UpdateCheckResult> {
     if (!isTauriRuntime()) {
       return {
-        currentVersion: "0.1.0-beta.1",
+        currentVersion: "0.1.0-beta.2",
         updateAvailable: false,
-        latestVersion: "0.1.0-beta.1",
-        releaseName: "Thread Link 0.1.0 Beta",
-        tagName: "v0.1.0-beta.1",
+        latestVersion: "0.1.0-beta.2",
+        releaseName: "Thread Link 0.1.0-beta.2",
+        tagName: "v0.1.0-beta.2",
         isPrerelease: true,
         publishedAt: "",
         releaseNotes: "Desktop runtime required for GitHub Releases updates.",
@@ -436,6 +438,8 @@ export const downloadClient = {
         assetSize: 0,
         downloadUrl: null,
         edition: "Portable",
+        isStore: false,
+        storeUrl: "ms-windows-store://pdp/?productid=9PFF8G3PQ4C0",
       };
     }
     return invoke<UpdateCheckResult>("check_for_updates", { includeBeta });

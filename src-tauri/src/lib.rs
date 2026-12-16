@@ -266,13 +266,18 @@ fn delete_downloaded_files(paths: Vec<String>) -> Result<usize, String> {
 
 #[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
-    if !url.starts_with("https://") && !url.starts_with("http://") {
-        return Err("Only http/https URLs are allowed".to_string());
+    if !url.starts_with("https://")
+        && !url.starts_with("http://")
+        && !url.starts_with("ms-windows-store://")
+    {
+        return Err("Only http/https or Microsoft Store URLs are allowed".to_string());
     }
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
         std::process::Command::new("cmd")
             .args(["/C", "start", "", &url])
+            .creation_flags(0x0800_0000)
             .spawn()
             .map_err(|e| e.to_string())?;
     }
@@ -312,8 +317,10 @@ async fn open_subwindow(
     }
 
     if let Some(existing) = app.get_webview_window(&label) {
-        let is_popup =
-            label == "confirm-download" || label == "details" || label == "download-complete";
+        let is_popup = label == "confirm-download"
+            || label == "details"
+            || label == "download-complete"
+            || label == "update-check";
         if is_popup {
             let _ = existing.set_always_on_top(true);
         }
@@ -391,8 +398,10 @@ fn minimize_to_manager(app: AppHandle, from_label: Option<String>) {
 #[tauri::command]
 fn reveal_current_window(app: AppHandle, win: tauri::WebviewWindow) {
     let label = win.label().to_string();
-    let is_popup =
-        label == "confirm-download" || label == "details" || label == "download-complete";
+    let is_popup = label == "confirm-download"
+        || label == "details"
+        || label == "download-complete"
+        || label == "update-check";
     if is_popup {
         let _ = win.set_always_on_top(true);
     }

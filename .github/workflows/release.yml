@@ -1,15 +1,12 @@
 name: Release ThreadLink Windows
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0-beta.1)"
+        description: "Release tag (e.g. v0.1.0-beta.2)"
         required: true
-        default: "v0.1.0-beta.1"
+        default: "v0.1.0-beta.2"
 
 permissions:
   contents: write
@@ -67,9 +64,9 @@ jobs:
           "version=$clean" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "prerelease=$isPre" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-      - name: Build Portable ZIP, Offline Setup & Legacy Win7/8 Setup
+      - name: Build Portable ZIP, Offline Setup, Legacy Setup & Store MSIX
         run: |
-          .\scripts\build-release.ps1 -Version "${{ steps.ver.outputs.version }}" -IncludeLegacy
+          .\scripts\build-release.ps1 -Version "${{ steps.ver.outputs.version }}" -IncludeLegacy -IncludeStore
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -82,4 +79,5 @@ jobs:
             release/ThreadLink-*-portable-x64.zip
             release/ThreadLink-*-offline-setup-x64.exe
             release/ThreadLink-*-legacy-win7-win8-setup-x64.exe
+            release/ThreadLink-*-store-x64.msix
             release/SHA256SUMS.txt

@@ -50,6 +50,7 @@ import PluginsView from "./components/PluginsView";
 import SettingsView from "./components/SettingsView";
 import SubWindowShell from "./components/SubWindowShell";
 import TitleBar from "./components/TitleBar";
+import UpdateCheckView from "./components/UpdateCheckView";
 import {
   BoltIcon,
   CheckIcon,
@@ -2512,6 +2513,21 @@ export default function App() {
     );
   }
 
+  if (windowLabel === "update-check") {
+    return (
+      <SubWindowShell
+        title="Software Update"
+        icon={<ArrowSyncRegular />}
+        padding={16}
+      >
+        <UpdateCheckView
+          betaEnabled={settings.betaUpdates !== false}
+          onClose={() => void downloadClient.closeSubwindow("update-check")}
+        />
+      </SubWindowShell>
+    );
+  }
+
   if (windowLabel === "details") {
     return (
       <SubWindowShell
@@ -3147,7 +3163,7 @@ export default function App() {
               Update Available: {availableUpdate.tagName}
             </div>
             <div className="tl-folder-toast-detail">
-              {availableUpdate.releaseName} ({availableUpdate.edition} Edition)
+              {availableUpdate.releaseName}
             </div>
           </div>
           <div className="tl-folder-toast-actions">
@@ -3156,13 +3172,18 @@ export default function App() {
               className="tl-folder-toast-btn"
               onClick={() => {
                 setAvailableUpdate(null);
-                window.localStorage.setItem("threadlink_options_tab", "about");
                 if (isTauri) {
-                  void downloadClient.openOptionsWindow();
-                  window.setTimeout(() => {
-                    void emit("options://select-tab", "about");
-                  }, 180);
+                  void downloadClient.openSubwindow({
+                    label: "update-check",
+                    title: "Software Update",
+                    width: 440,
+                    height: 290,
+                    minWidth: 400,
+                    minHeight: 240,
+                    resizable: false,
+                  });
                 } else {
+                  window.localStorage.setItem("threadlink_options_tab", "about");
                   setOptionsModalOpen(true);
                 }
               }}

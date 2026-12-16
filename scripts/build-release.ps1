@@ -1,6 +1,7 @@
 ﻿param(
-  [string]$Version = "0.1.0-beta.1",
+  [string]$Version = "0.1.0-beta.2",
   [switch]$IncludeLegacy,
+  [switch]$IncludeStore,
   [switch]$SkipInstaller
 )
 
@@ -112,6 +113,14 @@ Project & Updates:
         Write-Host "Created: $DestLegacy"
       }
     }
+  }
+
+  # 3b. Optional Microsoft Store MSIX Package
+  if ($IncludeStore) {
+    Write-Host "==> Packaging Microsoft Store MSIX..."
+    $MsixScript = Join-Path $PSScriptRoot "build-msix.ps1"
+    & $MsixScript -Version $Version -SkipBuild
+    if ($LASTEXITCODE -ne 0) { throw "MSIX packaging failed" }
   }
 
   # 4. Generate SHA256 checksums (.NET SHA256 works on all PowerShell versions)

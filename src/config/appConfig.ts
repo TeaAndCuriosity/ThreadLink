@@ -2,10 +2,11 @@ import type { CategoryDef, DownloadEngineConfig, NavItemMeta } from "../types";
 
 export const APP_CONFIG = {
   brandName: "Thread Link",
-  version: "0.1.0-beta.1",
-  versionLabel: "0.1.0 Beta",
+  version: "0.1.0-beta.2",
+  versionLabel: "0.1.0-beta.2",
   tagline: "Smart Multi-Threaded Download Manager — Windows & Browser Extensions",
   githubRepoUrl: "https://github.com/TeaAndCuriosity/ThreadLink",
+  msStoreUrl: "https://apps.microsoft.com/detail/9PFF8G3PQ4C0",
   defaultDownloadDir: "~/Downloads/ThreadLink",
   searchPlaceholder: "Search downloads, URLs, or file types...",
 } as const;

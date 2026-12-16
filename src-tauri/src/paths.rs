@@ -2,9 +2,62 @@ use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
-pub const APP_BUILD_VERSION: &str = "0.1.0-beta.1";
+pub const APP_BUILD_VERSION: &str = "0.1.0-beta.2";
 pub const APP_RELEASE_CHANNEL: &str = "Public Beta";
 pub const GITHUB_REPO_SLUG: &str = "TeaAndCuriosity/ThreadLink";
+pub const MS_STORE_URL: &str = "https://apps.microsoft.com/detail/9PFF8G3PQ4C0";
+pub const MS_STORE_PROTOCOL_URL: &str = "ms-windows-store://pdp/?productid=9PFF8G3PQ4C0";
+
+/// Detect whether Thread Link is running inside a Windows MSIX / Microsoft Store package.
+/// Uses dynamic lookup of `GetCurrentPackageFullName` so Windows 7/8 builds never fail to load.
+#[cfg(target_os = "windows")]
+pub fn is_msix_store_mode() -> bool {
+    type GetModuleHandleAFn = unsafe extern "system" fn(*const u8) -> *mut core::ffi::c_void;
+    type GetProcAddressFn =
+        unsafe extern "system" fn(*mut core::ffi::c_void, *const u8) -> *mut core::ffi::c_void;
+    type GetCurrentPackageFullNameFn = unsafe extern "system" fn(*mut u32, *mut u16) -> i32;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleA(lpModuleName: *const u8) -> *mut core::ffi::c_void;
+        fn GetProcAddress(
+            hModule: *mut core::ffi::c_void,
+            lpProcName: *const u8,
+        ) -> *mut core::ffi::c_void;
+    }
+
+    let _unused: (GetModuleHandleAFn, GetProcAddressFn) = (GetModuleHandleA, GetProcAddress);
+    let has_package = unsafe {
+        let h_k32 = GetModuleHandleA(b"kernel32.dll\0".as_ptr());
+        if !h_k32.is_null() {
+            let proc = GetProcAddress(h_k32, b"GetCurrentPackageFullName\0".as_ptr());
+            if !proc.is_null() {
+                let func: GetCurrentPackageFullNameFn = core::mem::transmute(proc);
+                let mut len: u32 = 0;
+                let rc = func(&mut len, core::ptr::null_mut());
+                // ERROR_INSUFFICIENT_BUFFER (122) or ERROR_SUCCESS (0) indicates an active MSIX identity
+                rc == 122 || rc == 0
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    };
+    if has_package {
+        return true;
+    }
+
+    let dir = current_exe_dir();
+    let dir_str = dir.to_string_lossy().to_ascii_lowercase();
+    dir.join("AppxManifest.xml").is_file()
+        || (dir_str.contains("windowsapps") && dir_str.contains("threadlink"))
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn is_msix_store_mode() -> bool {
+    false
+}
 
 pub fn current_exe_dir() -> PathBuf {
     std::env::current_exe()
@@ -18,6 +71,9 @@ pub fn current_exe_dir() -> PathBuf {
 /// `portable.txt` marker file sits next to `ThreadLink.exe`, or when a `data/` folder exists
 /// next to the executable.
 pub fn is_portable_mode() -> bool {
+    if is_msix_store_mode() {
+        return false;
+    }
     if std::env::args().any(|a| a.eq_ignore_ascii_case("--portable")) {
         return true;
     }
@@ -123,16 +179,19 @@ pub struct AppRuntimeInfo {
     pub version: String,
     pub release_channel: String,
     pub is_portable: bool,
+    pub is_store: bool,
     pub edition: String,
     pub exe_dir: String,
     pub data_dir: String,
     pub os_label: String,
     pub is_legacy_windows: bool,
     pub repo_url: String,
+    pub store_url: String,
 }
 
 #[tauri::command]
 pub fn get_runtime_info(app: AppHandle) -> AppRuntimeInfo {
+    let store = is_msix_store_mode();
     let portable = is_portable_mode();
     let (os_label, is_legacy) = windows_os_info();
     let exe_dir = current_exe_dir();
@@ -142,7 +201,10 @@ pub fn get_runtime_info(app: AppHandle) -> AppRuntimeInfo {
         version: APP_BUILD_VERSION.to_string(),
         release_channel: APP_RELEASE_CHANNEL.to_string(),
         is_portable: portable,
-        edition: if portable {
+        is_store: store,
+        edition: if store {
+            "Microsoft Store".to_string()
+        } else if portable {
             "Portable Edition".to_string()
         } else if is_legacy {
             "Legacy Setup Edition".to_string()
@@ -154,5 +216,6 @@ pub fn get_runtime_info(app: AppHandle) -> AppRuntimeInfo {
         os_label,
         is_legacy_windows: is_legacy,
         repo_url: format!("https://github.com/{GITHUB_REPO_SLUG}"),
+        store_url: MS_STORE_URL.to_string(),
     }
 }

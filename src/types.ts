@@ -197,12 +197,14 @@ export interface AppRuntimeInfo {
   version: string;
   releaseChannel: string;
   isPortable: boolean;
+  isStore: boolean;
   edition: string;
   exeDir: string;
   dataDir: string;
   osLabel: string;
   isLegacyWindows: boolean;
   repoUrl: string;
+  storeUrl: string;
 }
 
 export interface UpdateCheckResult {
@@ -219,6 +221,8 @@ export interface UpdateCheckResult {
   assetSize: number;
   downloadUrl?: string | null;
   edition: string;
+  isStore: boolean;
+  storeUrl: string;
 }
 
 type StringOrEmpty = string;

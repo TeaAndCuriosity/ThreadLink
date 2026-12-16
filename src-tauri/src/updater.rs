@@ -1,5 +1,6 @@
 use crate::paths::{
-    current_exe_dir, is_portable_mode, windows_os_info, APP_BUILD_VERSION, GITHUB_REPO_SLUG,
+    current_exe_dir, is_msix_store_mode, is_portable_mode, windows_os_info, APP_BUILD_VERSION,
+    GITHUB_REPO_SLUG, MS_STORE_PROTOCOL_URL,
 };
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -48,6 +49,8 @@ pub struct UpdateCheckResult {
     pub asset_size: u64,
     pub download_url: Option<String>,
     pub edition: String,
+    pub is_store: bool,
+    pub store_url: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -237,9 +240,12 @@ async fn fetch_github_releases() -> Result<Vec<GithubRelease>, String> {
 }
 
 fn build_check_result(releases: Vec<GithubRelease>, include_beta: bool) -> Result<UpdateCheckResult, String> {
+    let store = is_msix_store_mode();
     let portable = is_portable_mode();
     let (_, is_legacy) = windows_os_info();
-    let edition = if portable {
+    let edition = if store {
+        "Microsoft Store"
+    } else if portable {
         "Portable"
     } else if is_legacy {
         "Legacy Setup"
@@ -267,6 +273,8 @@ fn build_check_result(releases: Vec<GithubRelease>, include_beta: bool) -> Resul
             asset_size: 0,
             download_url: None,
             edition: edition.to_string(),
+            is_store: store,
+            store_url: MS_STORE_PROTOCOL_URL.to_string(),
         });
     };
 
@@ -279,7 +287,11 @@ fn build_check_result(releases: Vec<GithubRelease>, include_beta: bool) -> Resul
 
     let update_available =
         compare_semver(&latest_clean, APP_BUILD_VERSION) == Ordering::Greater;
-    let best_asset = pick_best_asset(&rel.assets, portable, is_legacy);
+    let best_asset = if store {
+        None
+    } else {
+        pick_best_asset(&rel.assets, portable, is_legacy)
+    };
 
     Ok(UpdateCheckResult {
         current_version: APP_BUILD_VERSION.to_string(),
@@ -295,6 +307,8 @@ fn build_check_result(releases: Vec<GithubRelease>, include_beta: bool) -> Resul
         asset_size: best_asset.map(|a| a.size).unwrap_or(0),
         download_url: best_asset.map(|a| a.browser_download_url.clone()),
         edition: edition.to_string(),
+        is_store: store,
+        store_url: MS_STORE_PROTOCOL_URL.to_string(),
     })
 }
 
@@ -321,6 +335,17 @@ pub async fn download_and_install_update(
     app: AppHandle,
     include_beta: bool,
 ) -> Result<(), String> {
+    if is_msix_store_mode() {
+        #[cfg(target_os = "windows")]
+        {
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", "start", "", MS_STORE_PROTOCOL_URL])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
+        }
+        return Ok(());
+    }
+
     let releases = fetch_github_releases().await?;
     let info = build_check_result(releases, include_beta)?;
 
@@ -481,6 +506,7 @@ fn apply_portable_update(asset_path: &Path, stage_dir: &Path) -> Result<(), Stri
           timeout /t 1 /nobreak >nul\r\n\
           goto waitloop\r\n\
         )\r\n\
+        timeout /t 1 /nobreak >nul\r\n\
         xcopy \"{src_dir_str}\\*\" \"{target_dir_str}\\\" /E /Y /I /Q >nul\r\n\
         start \"\" \"{exe_str}\"\r\n\
         rmdir /S /Q \"{stage}\" >nul 2>&1\r\n",
