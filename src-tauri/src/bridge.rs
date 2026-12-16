@@ -165,21 +165,81 @@ pub fn spawn_bridge_server(app: AppHandle, port: u16) {
     });
 }
 
+fn find_header_end(buf: &[u8]) -> Option<(usize, usize)> {
+    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+        return Some((pos, pos + 4));
+    }
+    if let Some(pos) = buf.windows(2).position(|w| w == b"\n\n") {
+        return Some((pos, pos + 2));
+    }
+    None
+}
+
+fn parse_content_length(header_bytes: &[u8]) -> usize {
+    let header_str = String::from_utf8_lossy(header_bytes);
+    for line in header_str.lines() {
+        if let Some((name, val)) = line.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("content-length") {
+                if let Ok(len) = val.trim().parse::<usize>() {
+                    return len.min(2 * 1024 * 1024);
+                }
+            }
+        }
+    }
+    0
+}
+
+async fn read_full_http_request(stream: &mut TcpStream) -> Option<(Vec<u8>, usize)> {
+    let mut data: Vec<u8> = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 8192];
+    let mut header_split: Option<(usize, usize)> = None;
+    let mut expected_total: Option<usize> = None;
+
+    let read_fut = async {
+        loop {
+            let n = stream.read(&mut chunk).await.ok()?;
+            if n == 0 {
+                break;
+            }
+            data.extend_from_slice(&chunk[..n]);
+            if data.len() > 2 * 1024 * 1024 {
+                break;
+            }
+            if header_split.is_none() {
+                if let Some((hdr_end, body_start)) = find_header_end(&data) {
+                    header_split = Some((hdr_end, body_start));
+                    let cl = parse_content_length(&data[..hdr_end]);
+                    expected_total = Some(body_start + cl);
+                }
+            }
+            if let Some(total) = expected_total {
+                if data.len() >= total {
+                    break;
+                }
+            }
+        }
+        Some(())
+    };
+
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(2500), read_fut).await;
+    let body_start = header_split.map(|(_, bs)| bs)?;
+    Some((data, body_start))
+}
+
 async fn handle_connection(mut stream: TcpStream, app: AppHandle) {
-    let mut buf = vec![0u8; 65536];
-    let Ok(n) = stream.read(&mut buf).await else {
+    let Some((raw_bytes, body_start)) = read_full_http_request(&mut stream).await else {
         return;
     };
-    if n == 0 {
-        return;
-    }
 
-    let raw = String::from_utf8_lossy(&buf[..n]);
-    let mut lines = raw.lines();
+    let header_raw = String::from_utf8_lossy(&raw_bytes[..body_start]);
+    let mut lines = header_raw.lines();
     let request_line = lines.next().unwrap_or("");
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("");
     let path = parts.next().unwrap_or("/");
+    let body_slice = &raw_bytes[body_start..];
+    let body_owned = String::from_utf8_lossy(body_slice);
+    let body_str = body_owned.trim();
 
     if method.eq_ignore_ascii_case("OPTIONS") {
         let _ = write_http_response(&mut stream, "204 No Content", "").await;
@@ -204,11 +264,6 @@ async fn handle_connection(mut stream: TcpStream, app: AppHandle) {
     }
 
     if method.eq_ignore_ascii_case("POST") && path == "/api/media-formats" {
-        let body_start = raw
-            .find("\r\n\r\n")
-            .map(|i| i + 4)
-            .or_else(|| raw.find("\n\n").map(|i| i + 2));
-        let body_str = body_start.map(|i| raw[i..].trim()).unwrap_or("");
         #[derive(Deserialize)]
         struct ProbeReq {
             url: String,
@@ -231,12 +286,6 @@ async fn handle_connection(mut stream: TcpStream, app: AppHandle) {
     }
 
     if method.eq_ignore_ascii_case("POST") && path == "/api/queue" {
-        let body_start = raw
-            .find("\r\n\r\n")
-            .map(|i| i + 4)
-            .or_else(|| raw.find("\n\n").map(|i| i + 2));
-        let body_str = body_start.map(|i| raw[i..].trim()).unwrap_or("");
-
         match serde_json::from_str::<BridgeQueuePayload>(body_str) {
             Ok(payload) => {
                 let src = payload.source.as_deref().unwrap_or("");
@@ -294,4 +343,51 @@ async fn write_http_response(
     );
     stream.write_all(resp.as_bytes()).await?;
     stream.flush().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reads_fragmented_http_headers_and_long_body() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let long_url = format!(
+            "https://release-assets.githubusercontent.com/github-production-release-asset/1499599065/uuid?sp=r&rscd=attachment%3B+filename%3DThreadLink.exe&jwt={}",
+            "x".repeat(700)
+        );
+        let body = serde_json::json!({
+            "url": long_url,
+            "fileName": "ThreadLink-0.1.0-beta.1-offline-setup-x64.exe",
+            "mode": "confirm_download",
+            "isMedia": false,
+            "source": "chrome-extension"
+        })
+        .to_string();
+        let headers = format!(
+            "POST /api/queue HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+
+        let writer = tokio::spawn(async move {
+            let mut client = TcpStream::connect(addr).await.unwrap();
+            client.write_all(headers.as_bytes()).await.unwrap();
+            client.flush().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            client.write_all(body.as_bytes()).await.unwrap();
+            client.flush().await.unwrap();
+        });
+
+        let (mut server_stream, _) = listener.accept().await.unwrap();
+        let (raw_bytes, body_start) = read_full_http_request(&mut server_stream).await.unwrap();
+        writer.await.unwrap();
+
+        let parsed: BridgeQueuePayload =
+            serde_json::from_slice(&raw_bytes[body_start..]).unwrap();
+        assert_eq!(parsed.url.as_deref(), Some(long_url.as_str()));
+        assert_eq!(parsed.mode.as_deref(), Some("confirm_download"));
+        assert_eq!(parsed.source.as_deref(), Some("chrome-extension"));
+    }
 }

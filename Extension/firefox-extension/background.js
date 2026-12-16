@@ -186,17 +186,24 @@ async function checkBridgeOnline(port) {
   }
 }
 
-async function sendToThreadLink(payload) {
+async function sendToThreadLink(payload, timeoutMs = 2500) {
   const cfg = await getConfig();
-  const resp = await fetch(`http://127.0.0.1:${cfg.bridgePort}/api/queue`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...payload, source: "firefox-extension" })
-  });
-  if (!resp.ok) {
-    throw new Error(`Bridge returned HTTP ${resp.status}`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(`http://127.0.0.1:${cfg.bridgePort}/api/queue`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, source: "firefox-extension" }),
+      signal: controller.signal
+    });
+    if (!resp.ok) {
+      throw new Error(`Bridge returned HTTP ${resp.status}`);
+    }
+    return resp.json();
+  } finally {
+    clearTimeout(timer);
   }
-  return resp.json();
 }
 
 async function updateBadge() {
@@ -372,30 +379,30 @@ async function handleInterceptedDownload(item, suggest) {
     return;
   }
 
-  const online = await checkBridgeOnline(cfg.bridgePort);
-  if (!online) {
-    releaseSuggest();
-    void updateBadge();
-    return;
-  }
-
   handledDownloadIds.add(item.id);
   setTimeout(() => handledDownloadIds.delete(item.id), 15000);
 
   try {
     await chrome.downloads.pause(item.id).catch(() => {});
-    await sendToThreadLink({
-      url: targetUrl,
-      fileName,
-      sizeBytes: item.fileSize > 0 ? item.fileSize : undefined,
-      referrer: item.referrer || undefined,
-      mode: "confirm_download",
-      isMedia: false
-    });
+    const res = await sendToThreadLink(
+      {
+        url: targetUrl,
+        fileName,
+        sizeBytes: item.fileSize > 0 ? item.fileSize : undefined,
+        referrer: item.referrer || undefined,
+        mode: "confirm_download",
+        isMedia: false
+      },
+      2000
+    );
+    if (!res || res.queued !== true) {
+      throw new Error("Bridge declined or offline");
+    }
     releaseSuggest();
     await chrome.downloads.cancel(item.id).catch(() => {});
     await chrome.downloads.erase({ id: item.id }).catch(() => {});
   } catch {
+    void updateBadge();
     await chrome.downloads.resume(item.id).catch(() => {});
     releaseSuggest();
   }
