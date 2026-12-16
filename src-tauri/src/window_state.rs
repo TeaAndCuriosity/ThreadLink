@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{
@@ -16,6 +17,22 @@ pub struct WindowBounds {
     pub width: u32,
     pub height: u32,
     pub maximized: bool,
+}
+
+pub struct AppExitingFlag(pub AtomicBool);
+
+impl AppExitingFlag {
+    pub fn new() -> Self {
+        Self(AtomicBool::new(false))
+    }
+
+    pub fn is_exiting(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    pub fn mark_exiting(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
 pub struct WindowStateStore {
@@ -248,15 +265,31 @@ pub fn position_subwindow(
 
 pub fn handle_window_event(win: &Window, event: &WindowEvent) {
     let app = win.app_handle();
-    let Some(store) = app.try_state::<WindowStateStore>() else {
-        return;
-    };
     match event {
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
-            store.record_from_window(app, win, false);
+            if let Some(store) = app.try_state::<WindowStateStore>() {
+                store.record_from_window(app, win, false);
+            }
         }
-        WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
-            store.record_from_window(app, win, true);
+        WindowEvent::CloseRequested { api, .. } => {
+            if let Some(store) = app.try_state::<WindowStateStore>() {
+                store.record_from_window(app, win, true);
+            }
+            if win.label() == "main" {
+                let exiting = app
+                    .try_state::<AppExitingFlag>()
+                    .map(|f| f.is_exiting())
+                    .unwrap_or(false);
+                if !exiting {
+                    api.prevent_close();
+                    let _ = win.hide();
+                }
+            }
+        }
+        WindowEvent::Destroyed => {
+            if let Some(store) = app.try_state::<WindowStateStore>() {
+                store.record_from_window(app, win, true);
+            }
         }
         _ => {}
     }

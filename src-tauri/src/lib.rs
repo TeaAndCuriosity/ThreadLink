@@ -717,6 +717,22 @@ fn show_entry_context_menu(
     Ok(())
 }
 
+#[tauri::command]
+fn exit_application(app: AppHandle) {
+    if let Some(flag) = app.try_state::<window_state::AppExitingFlag>() {
+        flag.mark_exiting();
+    }
+    app.exit(0);
+}
+
+fn restore_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -725,11 +741,45 @@ pub fn run() {
         .manage(DownloadManagerState::new())
         .manage(MediaEngineState::new())
         .manage(FileIconCache::new())
+        .manage(window_state::AppExitingFlag::new())
         .on_window_event(window_state::handle_window_event)
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
             if let Some(action) = id.strip_prefix("ctx:") {
                 let _ = app.emit("context-menu://action", action.to_string());
+                return;
+            }
+            match id {
+                "tray:show" => restore_main_window(app),
+                "tray:add-url" => {
+                    let app_c = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = open_subwindow(
+                            app_c,
+                            "add-url".to_string(),
+                            "Add New Download".to_string(),
+                            520.0,
+                            340.0,
+                            440.0,
+                            300.0,
+                            false,
+                        )
+                        .await;
+                    });
+                }
+                "tray:options" => {
+                    let app_c = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = open_options_window(app_c).await;
+                    });
+                }
+                "tray:exit" => {
+                    if let Some(flag) = app.try_state::<window_state::AppExitingFlag>() {
+                        flag.mark_exiting();
+                    }
+                    app.exit(0);
+                }
+                _ => {}
             }
         })
         .setup(|app| {
@@ -746,6 +796,51 @@ pub fn run() {
             let engine_cfg = load_engine_config(app.handle());
             let bridge_port = engine_cfg.map(|c| c.bridge_port).unwrap_or(47321);
             spawn_bridge_server(app.handle().clone(), bridge_port);
+
+            // System Tray icon ("Show hidden icons") so closing the main window keeps downloads
+            // and browser capture running silently in the background.
+            let show_item =
+                MenuItemBuilder::with_id("tray:show", "Show Thread Link").build(app)?;
+            let add_item =
+                MenuItemBuilder::with_id("tray:add-url", "Add URL...").build(app)?;
+            let opts_item =
+                MenuItemBuilder::with_id("tray:options", "Options...").build(app)?;
+            let exit_item =
+                MenuItemBuilder::with_id("tray:exit", "Exit Thread Link").build(app)?;
+            let tray_menu = MenuBuilder::new(app)
+                .item(&show_item)
+                .item(&add_item)
+                .item(&opts_item)
+                .separator()
+                .item(&exit_item)
+                .build()?;
+
+            let mut tray_builder = tauri::tray::TrayIconBuilder::with_id("main-tray")
+                .tooltip("Thread Link — Running in background")
+                .menu(&tray_menu)
+                .show_menu_on_left_click(false)
+                .on_tray_icon_event(|tray, event| {
+                    use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+                    match event {
+                        TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        }
+                        | TrayIconEvent::DoubleClick {
+                            button: MouseButton::Left,
+                            ..
+                        } => {
+                            restore_main_window(tray.app_handle());
+                        }
+                        _ => {}
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            tray_builder.build(app)?;
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -799,6 +894,7 @@ pub fn run() {
             get_runtime_info,
             check_for_updates,
             download_and_install_update,
+            exit_application,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Thread Link");

@@ -222,6 +222,14 @@ export default function CommandRibbon({
                     >
                       <span>Stop Queue</span>
                     </button>
+                    <div className="dropdown-divider" />
+                    <button
+                      type="button"
+                      className="dropdown-menu-item"
+                      onClick={() => closeAnd(() => void downloadClient.exitApplication())}
+                    >
+                      <span>Exit Thread Link</span>
+                    </button>
                   </>
                 )}
 

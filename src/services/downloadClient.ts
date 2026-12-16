@@ -460,4 +460,9 @@ export const downloadClient = {
     if (!isTauriRuntime()) return;
     return invoke<void>("download_and_install_update", { includeBeta });
   },
+
+  async exitApplication(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    return invoke<void>("exit_application");
+  },
 };
