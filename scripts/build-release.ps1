@@ -1,5 +1,5 @@
 ﻿param(
-  [string]$Version = "0.1.0-beta.2",
+  [string]$Version = "0.1.0-beta.3",
   [switch]$IncludeLegacy,
   [switch]$IncludeStore,
   [switch]$SkipInstaller
@@ -121,6 +121,39 @@ Project & Updates:
     $MsixScript = Join-Path $PSScriptRoot "build-msix.ps1"
     & $MsixScript -Version $Version -SkipBuild
     if ($LASTEXITCODE -ne 0) { throw "MSIX packaging failed" }
+  }
+
+  # 3c. Standalone Browser Extensions Package (ThreadLink-Browser-Extensions.zip)
+  $ExtSrcDir = Join-Path $ManagerRoot "Extension"
+  if (Test-Path $ExtSrcDir) {
+    Write-Host "==> Packaging Standalone Browser Extensions ZIP..."
+    $ExtStage = Join-Path $env:TEMP "threadlink-ext-$Version"
+    Remove-Item $ExtStage -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Path $ExtStage -Force | Out-Null
+    Copy-Item "$ExtSrcDir\chrome-extension" -Destination (Join-Path $ExtStage "chrome-extension") -Recurse -Force
+    Copy-Item "$ExtSrcDir\firefox-extension" -Destination (Join-Path $ExtStage "firefox-extension") -Recurse -Force
+    @"
+Thread Link — Browser Extensions
+================================
+
+Chrome / Edge:
+  1. Open chrome://extensions (or edge://extensions)
+  2. Enable "Developer mode"
+  3. Click "Load unpacked" and select the chrome-extension\ folder
+
+Mozilla Firefox:
+  1. Open about:debugging#/runtime/this-firefox
+  2. Click "Load Temporary Add-on..." and select firefox-extension\manifest.json
+
+Make sure the Thread Link desktop app is running (including in System Tray).
+Project & Updates: https://github.com/TeaAndCuriosity/ThreadLink
+"@ | Set-Content -Path (Join-Path $ExtStage "README.txt") -Encoding UTF8
+
+    $ExtZip = Join-Path $OutDir "ThreadLink-Browser-Extensions.zip"
+    if (Test-Path $ExtZip) { Remove-Item $ExtZip -Force }
+    Compress-Archive -Path "$ExtStage\*" -DestinationPath $ExtZip -CompressionLevel Optimal
+    Remove-Item $ExtStage -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Host "Created: $ExtZip"
   }
 
   # 4. Generate SHA256 checksums (.NET SHA256 works on all PowerShell versions)

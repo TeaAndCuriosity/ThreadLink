@@ -81,9 +81,12 @@ ThreadLink/
 
 ## Browser Extensions & Local Bridge
 
-- **Chrome / Edge:** Load unpacked from `Extension/chrome-extension/` at `chrome://extensions` or `edge://extensions` (with Developer Mode enabled).
-- **Firefox:** Load temporary add-on from `Extension/firefox-extension/manifest.json` at `about:debugging#/runtime/this-firefox`.
-- **Standalone Behavior:** Clicking the extension icon toggles capture directly on or off without extra popups. When a site plays an HTML5 video or audio stream, a single-click download prompt appears directly on the player and hands off to the desktop app via `http://127.0.0.1:47321`.
+Every desktop installer (`Offline Setup`, `Legacy Setup`, `Portable ZIP`, and `Store MSIX`) bundles the browser extensions in its `Extension\` folder (`Devices -> Open Folder` inside Thread Link). You can also download the standalone extension pack directly:
+
+- **Direct Download (Chrome, Edge & Firefox):** [Download ThreadLink-Browser-Extensions.zip](https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Browser-Extensions.zip)
+- **Google Chrome / Microsoft Edge:** Extract or open `Extension\chrome-extension\`, go to `chrome://extensions` or `edge://extensions`, turn on **Developer mode**, click **Load unpacked**, and select the `chrome-extension` folder.
+- **Mozilla Firefox:** Go to `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on...**, and select `Extension\firefox-extension\manifest.json`.
+- **Background Operation & Bridge:** Closing Thread Link minimizes it to the Windows System Tray (**Show hidden icons**) so browser capture and downloads continue running via `http://127.0.0.1:47321`.
 
 ---
 
@@ -97,12 +100,16 @@ ThreadLink/
 
 ## Release Editions & Build
 
-Prerequisites: Node.js, Rust toolchain (`cargo`), and Microsoft Edge WebView2 Runtime on Windows (or build the Offline / Legacy setups which bundle it automatically).
+Download all packages from **[GitHub Releases](https://github.com/TeaAndCuriosity/ThreadLink/releases/latest)** or **[Microsoft Store](https://apps.microsoft.com/detail/9PFF8G3PQ4C0)**:
 
-- **Portable Edition (`ThreadLink-0.1.0-beta.1-portable-x64.zip`)**: Extract anywhere and run `ThreadLink.exe`. Settings, download history, plugins, icon packs, and WebView2 state stay self-contained inside `./data/` beside the executable.
-- **Standard Offline Setup (`ThreadLink-0.1.0-beta.1-offline-setup-x64.exe`)**: Bundles Evergreen WebView2 Offline Installer, VC++ CRT, `ffmpeg.exe`, and `yt-dlp.exe` inside the setup.
-- **Legacy Windows (< Windows 10) Setup (`ThreadLink-0.1.0-beta.1-legacy-win7-win8-setup-x64.exe`)**: Bundles Fixed Version WebView2 v109, VC++ CRT, `ffmpeg.exe`, and `yt-dlp.exe` for Windows 7 / 8 / 8.1 with zero internet required.
+- **Portable Edition (`ThreadLink-0.1.0-beta.3-portable-x64.zip`)**: Extract anywhere and run `ThreadLink.exe`. Settings, download history, plugins, icon packs, and WebView2 state stay self-contained inside `./data/` beside the executable.
+- **Standard Offline Setup (`ThreadLink-0.1.0-beta.3-offline-setup-x64.exe`)**: Bundles Evergreen WebView2 Offline Installer, VC++ CRT, `ffmpeg.exe`, `yt-dlp.exe`, and `Extension\`.
+- **Legacy Windows (< Windows 10) Setup (`ThreadLink-0.1.0-beta.3-legacy-win7-win8-setup-x64.exe`)**: Bundles Fixed Version WebView2 v109, VC++ CRT, `ffmpeg.exe`, `yt-dlp.exe`, and `Extension\` for Windows 7 / 8 / 8.1 with zero internet required.
+- **Microsoft Store MSIX (`ThreadLink-0.1.0-beta.3-store-x64.msix`)**: Store-packaged MSIX (`nishantkumrmishra.ThreadLink`, Store ID `9PFF8G3PQ4C0`).
+- **Browser Extensions ZIP (`ThreadLink-Browser-Extensions.zip`)**: Standalone Chromium / Edge / Firefox extensions archive.
 - **GitHub Auto-Updater (`Options -> About`)**: Checks GitHub Releases (`TeaAndCuriosity/ThreadLink`) and downloads + installs the matching Portable ZIP or Setup `.exe` automatically.
+
+Prerequisites to build from source: Node.js, Rust toolchain (`cargo`), and Microsoft Edge WebView2 Runtime on Windows (plus Windows SDK for MSIX packaging).
 
 ```powershell
 # Install frontend dependencies
@@ -117,8 +124,8 @@ npm.cmd run tauri dev
 # Type-check and build frontend bundle
 npm.cmd run build
 
-# Build release Portable ZIP + Offline & Legacy Windows installers into release\
-powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version "0.1.0-beta.1" -IncludeLegacy
+# Build Portable ZIP, Offline Setup, Legacy Setup, Store MSIX & Browser Extensions ZIP into release\
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version "0.1.0-beta.3" -IncludeLegacy -IncludeStore
 ```
 
 ---

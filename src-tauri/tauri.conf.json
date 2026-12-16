@@ -39,7 +39,13 @@
   "bundle": {
     "active": true,
     "targets": "nsis",
-    "resources": ["resources/*"],
+    "resources": {
+      "resources/*": "resources/",
+      "../Extension/chrome-extension/*": "Extension/chrome-extension/",
+      "../Extension/chrome-extension/icons/*": "Extension/chrome-extension/icons/",
+      "../Extension/firefox-extension/*": "Extension/firefox-extension/",
+      "../Extension/firefox-extension/icons/*": "Extension/firefox-extension/icons/"
+    },
     "publisher": "Thread Link",
     "category": "Utility",
     "copyright": "Copyright (c) 2026 Thread Link",

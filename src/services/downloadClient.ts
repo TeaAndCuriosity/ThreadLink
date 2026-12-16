@@ -417,7 +417,7 @@ export const downloadClient = {
   async getRuntimeInfo(): Promise<AppRuntimeInfo> {
     if (!isTauriRuntime()) {
       return {
-        version: "0.1.0-beta.2",
+        version: "0.1.0-beta.3",
         releaseChannel: "Public Beta",
         isPortable: false,
         isStore: false,
@@ -436,11 +436,11 @@ export const downloadClient = {
   async checkForUpdates(includeBeta: boolean): Promise<UpdateCheckResult> {
     if (!isTauriRuntime()) {
       return {
-        currentVersion: "0.1.0-beta.2",
+        currentVersion: "0.1.0-beta.3",
         updateAvailable: false,
-        latestVersion: "0.1.0-beta.2",
-        releaseName: "Thread Link 0.1.0-beta.2",
-        tagName: "v0.1.0-beta.2",
+        latestVersion: "0.1.0-beta.3",
+        releaseName: "Thread Link 0.1.0-beta.3",
+        tagName: "v0.1.0-beta.3",
         isPrerelease: true,
         publishedAt: "",
         releaseNotes: "Desktop runtime required for GitHub Releases updates.",
