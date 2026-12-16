@@ -265,6 +265,73 @@ fn delete_downloaded_files(paths: Vec<String>) -> Result<usize, String> {
 }
 
 #[tauri::command]
+async fn cleanup_task_temp(
+    app: AppHandle,
+    dl_state: tauri::State<'_, DownloadManagerState>,
+    media_state: tauri::State<'_, MediaEngineState>,
+    task_id: String,
+    partial_path: Option<String>,
+) -> Result<(), String> {
+    if let Some(flag) = dl_state.active_flags.lock().await.get(&task_id).cloned() {
+        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if let Some(flag) = media_state.cancel_flags.lock().await.get(&task_id).cloned() {
+        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    let pid_opt = {
+        let mut map = media_state.active_pids.lock().await;
+        map.remove(&task_id)
+    };
+    if let Some(pid) = pid_opt {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            let _ = std::process::Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .creation_flags(0x0800_0000)
+                .status();
+        }
+    }
+
+    // Small settle delay so worker file handles close before removing temp parts
+    tokio::time::sleep(std::time::Duration::from_millis(140)).await;
+
+    let temp_dir = paths::task_temp_dir(&app, &task_id);
+    if temp_dir.exists() {
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    if let Some(raw_p) = partial_path {
+        let trimmed = raw_p.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.is_file() {
+                let _ = std::fs::remove_file(&p);
+            }
+            if let Some(parent) = p.parent() {
+                let legacy_prefix = format!(
+                    ".tl_{}_",
+                    task_id
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                        .collect::<String>()
+                );
+                if let Ok(entries) = std::fs::read_dir(parent) {
+                    for ent in entries.flatten() {
+                        let name = ent.file_name().to_string_lossy().to_string();
+                        if name.starts_with(&legacy_prefix) {
+                            let _ = std::fs::remove_file(ent.path());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
 fn open_external_url(url: String) -> Result<(), String> {
     if !url.starts_with("https://")
         && !url.starts_with("http://")
@@ -698,6 +765,7 @@ pub fn run() {
             prepare_save_folder,
             show_entry_context_menu,
             delete_downloaded_files,
+            cleanup_task_temp,
             open_external_url,
             probe_url,
             start_download,

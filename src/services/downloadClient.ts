@@ -387,6 +387,17 @@ export const downloadClient = {
     return invoke<void>("stop_media_download", { taskId });
   },
 
+  async cleanupTaskTemp(
+    taskId: string,
+    partialPath?: string | null,
+  ): Promise<void> {
+    if (!isTauriRuntime()) return;
+    return invoke<void>("cleanup_task_temp", {
+      taskId,
+      partialPath: partialPath ?? null,
+    });
+  },
+
   async showEntryContextMenu(payload: {
     canOpenSingleFile: boolean;
     hasFolder: boolean;

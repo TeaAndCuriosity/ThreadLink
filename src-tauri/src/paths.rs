@@ -125,6 +125,60 @@ pub fn settings_store_path(app: &AppHandle) -> PathBuf {
     app_data_dir(app).join("settings.json")
 }
 
+pub fn sanitize_task_id(task_id: &str) -> String {
+    let cleaned: String = task_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    if cleaned.is_empty() {
+        "task".to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// Root temporary staging directory for in-progress download parts.
+/// Standard builds use C:\Users\<user>\AppData\Local\... so user destination folders stay clean;
+/// Portable builds stay self-contained inside `<exe_dir>/data/temp`.
+pub fn temp_root_dir(app: &AppHandle) -> PathBuf {
+    let base = if is_portable_mode() {
+        app_data_dir(app)
+    } else {
+        app.path()
+            .app_local_data_dir()
+            .unwrap_or_else(|_| std::env::temp_dir().join("ThreadLink"))
+    };
+    let dir = base.join("temp");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+pub fn task_temp_dir(app: &AppHandle, task_id: &str) -> PathBuf {
+    let dir = temp_root_dir(app).join(sanitize_task_id(task_id));
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+pub async fn move_file_to_dest(
+    src: &std::path::Path,
+    dest: &std::path::Path,
+) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("Failed to create destination folder: {e}"))?;
+    }
+    let _ = tokio::fs::remove_file(dest).await;
+    if tokio::fs::rename(src, dest).await.is_ok() {
+        return Ok(());
+    }
+    tokio::fs::copy(src, dest)
+        .await
+        .map_err(|e| format!("Failed saving completed file to destination: {e}"))?;
+    let _ = tokio::fs::remove_file(src).await;
+    Ok(())
+}
+
 /// Detect whether the host OS is older than Windows 10 (e.g. Windows 7 / 8 / 8.1) by reading
 /// `CurrentMajorVersionNumber` and `CurrentBuildNumber` from the Windows NT registry key.
 #[cfg(target_os = "windows")]

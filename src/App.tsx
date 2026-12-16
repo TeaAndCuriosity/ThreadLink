@@ -1203,6 +1203,12 @@ export default function App() {
         }
       }
 
+      for (const t of targets) {
+        const shouldRemovePartial =
+          t.status !== "completed" || deleteFromDisk ? t.savePath || null : null;
+        void downloadClient.cleanupTaskTemp(t.id, shouldRemovePartial).catch(() => {});
+      }
+
       setTasks((prev) => prev.filter((t) => !idSet.has(t.id)));
       setSelectedTaskIds((prev) => prev.filter((x) => !idSet.has(x)));
       setSpeedHistory((prev) => {
@@ -1422,11 +1428,9 @@ export default function App() {
       await downloadClient.pauseDownload(prefetchId);
     }
     const savePath = entry.task.savePath;
-    if (savePath) {
-      setTimeout(() => {
-        void downloadClient.deleteDownloadedFiles([savePath]).catch(() => {});
-      }, 220);
-    }
+    void downloadClient
+      .cleanupTaskTemp(prefetchId, savePath || null)
+      .catch(() => {});
   }, []);
 
   const startSpeculativePrefetch = useCallback(

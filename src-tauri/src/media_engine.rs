@@ -831,13 +831,38 @@ async fn download_range_to_part(
     total_acc: Arc<AtomicU64>,
     seg_acc: Arc<AtomicU64>,
 ) -> Result<(), String> {
-    let mut file = tokio::fs::File::create(&part_path)
+    let expected_len = end.saturating_sub(start) + 1;
+    let existing_len = tokio::fs::metadata(&part_path)
         .await
-        .map_err(|e| format!("Cannot create part file: {e}"))?;
+        .map(|m| m.len())
+        .unwrap_or(0)
+        .min(expected_len);
+
+    if existing_len > 0 {
+        total_acc.fetch_add(existing_len, Ordering::Relaxed);
+        seg_acc.fetch_add(existing_len, Ordering::Relaxed);
+    }
+    if existing_len >= expected_len {
+        return Ok(());
+    }
+
+    let mut file = if existing_len > 0 {
+        tokio::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(true)
+            .open(&part_path)
+            .await
+            .map_err(|e| format!("Cannot resume part file: {e}"))?
+    } else {
+        tokio::fs::File::create(&part_path)
+            .await
+            .map_err(|e| format!("Cannot create part file: {e}"))?
+    };
 
     let hdrs = build_header_map(&headers);
     const SUB_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
-    let mut cursor = start;
+    let mut cursor = start + existing_len;
 
     while cursor <= end {
         if cancel_flag.load(Ordering::Relaxed) {
@@ -1019,7 +1044,7 @@ async fn try_multithreaded_media_download(
     task_id: &str,
     url: &str,
     quality: &str,
-    target_dir: &Path,
+    temp_dir: &Path,
     expected_path: &str,
     num_threads: usize,
     cancel_flag: Arc<AtomicBool>,
@@ -1050,10 +1075,6 @@ async fn try_multithreaded_media_download(
     };
 
     let grand_total = primary_total.saturating_add(audio_total);
-    let safe_id: String = task_id
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
-        .collect();
 
     let downloaded_total = Arc::new(AtomicU64::new(0));
     let segment_done: Vec<Arc<AtomicU64>> = (0..num_threads)
@@ -1072,7 +1093,7 @@ async fn try_multithreaded_media_download(
             (i as u64 + 1) * seg_size - 1
         };
         segment_lengths.push(end - start + 1);
-        let p_path = target_dir.join(format!(".tl_{safe_id}_p{i}.part"));
+        let p_path = temp_dir.join(format!("p{i}.part"));
         part_paths.push(p_path.clone());
 
         let c = client.clone();
@@ -1088,7 +1109,7 @@ async fn try_multithreaded_media_download(
     }
 
     let audio_tmp_path = if streams.len() == 2 {
-        Some(target_dir.join(format!(".tl_{safe_id}_audio.{}", streams[1].ext)))
+        Some(temp_dir.join(format!("audio.{}", streams[1].ext)))
     } else {
         None
     };
@@ -1113,12 +1134,7 @@ async fn try_multithreaded_media_download(
         tokio::time::sleep(std::time::Duration::from_millis(160)).await;
 
         if cancel_flag.load(Ordering::Relaxed) {
-            for p in &part_paths {
-                let _ = tokio::fs::remove_file(p).await;
-            }
-            if let Some(ref a_path) = audio_tmp_path {
-                let _ = tokio::fs::remove_file(a_path).await;
-            }
+            // Keep .part files inside C-drive temp_dir so pausing preserves progress cleanly
             return Err("Stopped".to_string());
         }
 
@@ -1181,12 +1197,6 @@ async fn try_multithreaded_media_download(
     }
 
     if cancel_flag.load(Ordering::Relaxed) {
-        for p in &part_paths {
-            let _ = tokio::fs::remove_file(p).await;
-        }
-        if let Some(ref a_path) = audio_tmp_path {
-            let _ = tokio::fs::remove_file(a_path).await;
-        }
         return Err("Stopped".to_string());
     }
 
@@ -1215,8 +1225,8 @@ async fn try_multithreaded_media_download(
         },
     );
 
-    // Phase 3: Combine all .part0..N segments and mux with FFmpeg
-    let primary_combined = target_dir.join(format!(".tl_{safe_id}_primary.{}", streams[0].ext));
+    // Phase 3: Combine all p{i}.part segments and mux inside temp_dir before atomic move to destination
+    let primary_combined = temp_dir.join(format!("primary.{}", streams[0].ext));
     if combine_part_files(&part_paths, &primary_combined).await.is_err() {
         let _ = tokio::fs::remove_file(&primary_combined).await;
         if let Some(ref a_path) = audio_tmp_path {
@@ -1224,6 +1234,13 @@ async fn try_multithreaded_media_download(
         }
         return Ok(false);
     }
+
+    let out_ext = Path::new(expected_path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("mp4");
+    let staged_final = temp_dir.join(format!("final.{out_ext}"));
+    let staged_str = staged_final.to_string_lossy().to_string();
 
     let final_ok = if let (Some(ref a_path), Some(ff)) = (&audio_tmp_path, ffmpeg) {
         let p_str = primary_combined.to_string_lossy().to_string();
@@ -1240,7 +1257,7 @@ async fn try_multithreaded_media_download(
                 "copy",
                 "-movflags",
                 "+faststart",
-                expected_path,
+                &staged_str,
             ],
         )
         .await;
@@ -1263,7 +1280,7 @@ async fn try_multithreaded_media_download(
                     "192k",
                     "-movflags",
                     "+faststart",
-                    expected_path,
+                    &staged_str,
                 ],
             )
             .await
@@ -1273,7 +1290,7 @@ async fn try_multithreaded_media_download(
             let p_str = primary_combined.to_string_lossy().to_string();
             run_ffmpeg_cmd(
                 ff,
-                &["-y", "-i", &p_str, "-vn", "-c:a", "libmp3lame", "-q:a", "2", expected_path],
+                &["-y", "-i", &p_str, "-vn", "-c:a", "libmp3lame", "-q:a", "2", &staged_str],
             )
             .await
         } else {
@@ -1284,27 +1301,27 @@ async fn try_multithreaded_media_download(
             let p_str = primary_combined.to_string_lossy().to_string();
             run_ffmpeg_cmd(
                 ff,
-                &["-y", "-i", &p_str, "-vn", "-c:a", "aac", "-b:a", "192k", expected_path],
+                &["-y", "-i", &p_str, "-vn", "-c:a", "aac", "-b:a", "192k", &staged_str],
             )
             .await
         } else {
             false
         }
     } else if streams[0].ext == "mp4" {
-        let _ = tokio::fs::remove_file(expected_path).await;
-        tokio::fs::rename(&primary_combined, expected_path)
+        let _ = tokio::fs::remove_file(&staged_final).await;
+        tokio::fs::rename(&primary_combined, &staged_final)
             .await
             .is_ok()
     } else if let Some(ff) = ffmpeg {
         let p_str = primary_combined.to_string_lossy().to_string();
         run_ffmpeg_cmd(
             ff,
-            &["-y", "-i", &p_str, "-c", "copy", "-movflags", "+faststart", expected_path],
+            &["-y", "-i", &p_str, "-c", "copy", "-movflags", "+faststart", &staged_str],
         )
         .await
     } else {
-        let _ = tokio::fs::remove_file(expected_path).await;
-        tokio::fs::rename(&primary_combined, expected_path)
+        let _ = tokio::fs::remove_file(&staged_final).await;
+        tokio::fs::rename(&primary_combined, &staged_final)
             .await
             .is_ok()
     };
@@ -1315,8 +1332,17 @@ async fn try_multithreaded_media_download(
     }
 
     if !final_ok {
+        let _ = tokio::fs::remove_file(&staged_final).await;
         return Ok(false);
     }
+
+    if crate::paths::move_file_to_dest(&staged_final, Path::new(expected_path))
+        .await
+        .is_err()
+    {
+        return Ok(false);
+    }
+    let _ = tokio::fs::remove_dir_all(temp_dir).await;
 
     let disk_size = tokio::fs::metadata(expected_path)
         .await
@@ -1384,10 +1410,12 @@ pub async fn start_media_download(
         .join(format!("{clean_title}.{ext_hint}"))
         .to_string_lossy()
         .to_string();
-    let out_template = target_dir
+    let temp_dir = crate::paths::task_temp_dir(&app, &req.task_id);
+    let out_template = temp_dir
         .join(format!("{clean_title}.%(ext)s"))
         .to_string_lossy()
         .to_string();
+    let ytdlp_temp_arg = format!("temp:{}", temp_dir.to_string_lossy());
 
     let num_threads = req.threads.unwrap_or(8).clamp(4, 24) as usize;
     let cancel_flag = Arc::new(AtomicBool::new(false));
@@ -1404,7 +1432,7 @@ pub async fn start_media_download(
     let expected_ret = expected_path.clone();
 
     tokio::spawn(async move {
-        // Attempt IDM-style parallel HTTP Range download (minimum 6 connections) + part combiner + FFmpeg mux
+        // Attempt IDM-style parallel HTTP Range download inside temp_dir + part combiner + FFmpeg mux
         let mt_res = try_multithreaded_media_download(
             &app,
             &ytdlp,
@@ -1412,7 +1440,7 @@ pub async fn start_media_download(
             &task_id,
             &url,
             &quality,
-            &target_dir,
+            &temp_dir,
             &expected_path,
             num_threads,
             cancel_flag.clone(),
@@ -1453,6 +1481,9 @@ pub async fn start_media_download(
             "--no-warnings".to_string(),
             "--no-playlist".to_string(),
             "--force-ipv4".to_string(),
+            "--continue".to_string(),
+            "--paths".to_string(),
+            ytdlp_temp_arg,
             "--concurrent-fragments".to_string(),
             num_threads.to_string(),
             "--http-chunk-size".to_string(),
@@ -1649,7 +1680,52 @@ pub async fn start_media_download(
 
         match exit {
             Ok(status) if status.success() => {
-                let disk_size = tokio::fs::metadata(&expected_path)
+                let mut final_dest_path = expected_path.clone();
+                let candidate_exact = temp_dir.join(format!("{clean_title}.{ext_hint}"));
+                let produced = if candidate_exact.is_file() {
+                    Some(candidate_exact)
+                } else if let Ok(mut rd) = tokio::fs::read_dir(&temp_dir).await {
+                    let mut best: Option<(u64, PathBuf)> = None;
+                    while let Ok(Some(ent)) = rd.next_entry().await {
+                        let p = ent.path();
+                        if !p.is_file() {
+                            continue;
+                        }
+                        let name_lower = ent.file_name().to_string_lossy().to_ascii_lowercase();
+                        if name_lower.ends_with(".part")
+                            || name_lower.ends_with(".ytdl")
+                            || name_lower.ends_with(".tmp")
+                        {
+                            continue;
+                        }
+                        if let Ok(meta) = ent.metadata().await {
+                            let len = meta.len();
+                            if best.as_ref().map(|(b, _)| len > *b).unwrap_or(true) {
+                                best = Some((len, p));
+                            }
+                        }
+                    }
+                    best.map(|(_, p)| p)
+                } else {
+                    None
+                };
+
+                if let Some(src_file) = produced {
+                    if let Some(src_ext) = src_file.extension().and_then(|e| e.to_str()) {
+                        final_dest_path = target_dir
+                            .join(format!("{clean_title}.{src_ext}"))
+                            .to_string_lossy()
+                            .to_string();
+                    }
+                    let _ = crate::paths::move_file_to_dest(
+                        &src_file,
+                        Path::new(&final_dest_path),
+                    )
+                    .await;
+                }
+                let _ = tokio::fs::remove_dir_all(&temp_dir).await;
+
+                let disk_size = tokio::fs::metadata(&final_dest_path)
                     .await
                     .map(|m| m.len())
                     .unwrap_or(0);
@@ -1666,7 +1742,7 @@ pub async fn start_media_download(
                         total_bytes: final_size,
                         speed_bps: 0,
                         status: "completed".to_string(),
-                        save_path: expected_path,
+                        save_path: final_dest_path,
                         segment_progress: vec![100; num_threads],
                         error: None,
                     },

@@ -9,7 +9,7 @@ use std::sync::{
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::fs::OpenOptions;
-use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 
 pub struct DownloadManagerState {
@@ -524,20 +524,10 @@ async fn run_download_job(
         }
     }
 
-    // Use multi-threaded segmented download when ranges are supported and file >= 512 KB
-    if supports_ranges && total_bytes >= 512 * 1024 && threads > 1 {
-        let file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&target_path)
-            .await
-            .map_err(|e| format!("Cannot create file: {e}"))?;
-        file.set_len(total_bytes)
-            .await
-            .map_err(|e| format!("Cannot pre-allocate file: {e}"))?;
-        drop(file);
+    let temp_dir = crate::paths::task_temp_dir(&app, &task_id);
 
+    // Use multi-threaded segmented download into temp_dir when ranges are supported and file >= 512 KB
+    if supports_ranges && total_bytes >= 512 * 1024 && threads > 1 {
         let num_threads = threads as usize;
         let segment_size = total_bytes / num_threads as u64;
         let downloaded_total = Arc::new(AtomicU64::new(0));
@@ -545,6 +535,7 @@ async fn run_download_job(
             .map(|_| Arc::new(AtomicU64::new(0)))
             .collect();
         let mut segment_lengths = Vec::with_capacity(num_threads);
+        let mut part_paths = Vec::with_capacity(num_threads);
 
         let mut handles = Vec::with_capacity(num_threads);
         for i in 0..num_threads {
@@ -557,9 +548,11 @@ async fn run_download_job(
             let seg_len = end - start + 1;
             segment_lengths.push(seg_len);
 
+            let p = temp_dir.join(format!("p{i}.part"));
+            part_paths.push(p.clone());
+
             let c = client.clone();
             let u = url.clone();
-            let p = target_path.clone();
             let flag = cancel_flag.clone();
             let total_acc = downloaded_total.clone();
             let seg_acc = segment_done[i].clone();
@@ -624,6 +617,47 @@ async fn run_download_job(
                 .map_err(|e| e)?;
         }
 
+        // Assemble completed segments directly to destination path and clean temp_dir
+        if let Some(parent) = target_path.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|e| format!("Cannot create destination folder: {e}"))?;
+        }
+        let assemble_res: Result<(), String> = async {
+            let mut out = tokio::fs::File::create(&target_path)
+                .await
+                .map_err(|e| format!("Cannot create destination file: {e}"))?;
+            let mut buf = vec![0u8; 256 * 1024];
+            for p in &part_paths {
+                let mut part = tokio::fs::File::open(p)
+                    .await
+                    .map_err(|e| format!("Cannot open completed part: {e}"))?;
+                loop {
+                    let n = part
+                        .read(&mut buf)
+                        .await
+                        .map_err(|e| format!("Part read error: {e}"))?;
+                    if n == 0 {
+                        break;
+                    }
+                    out.write_all(&buf[..n])
+                        .await
+                        .map_err(|e| format!("Destination write error: {e}"))?;
+                }
+            }
+            out.flush()
+                .await
+                .map_err(|e| format!("Destination flush error: {e}"))?;
+            Ok(())
+        }
+        .await;
+
+        if let Err(err) = assemble_res {
+            let _ = tokio::fs::remove_file(&target_path).await;
+            return Err(err);
+        }
+        let _ = tokio::fs::remove_dir_all(&temp_dir).await;
+
         let avg_speed =
             (total_bytes as f64 / started.elapsed().as_secs_f64().max(0.1)) as u64;
         let _ = app.emit(
@@ -642,30 +676,58 @@ async fn run_download_job(
         return Ok(());
     }
 
-    // Single-stream fallback
-    let mut resp = client
-        .get(&url)
+    // Single-stream fallback inside temp_dir (supports resume when server supports Range)
+    let stream_part = temp_dir.join("stream.part");
+    let existing_single = tokio::fs::metadata(&stream_part)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0);
+
+    let mut req_builder = client.get(&url);
+    if supports_ranges && existing_single > 0 {
+        req_builder = req_builder.header(RANGE, format!("bytes={existing_single}-"));
+    }
+
+    let mut resp = req_builder
         .send()
         .await
         .map_err(|e| format!("Request failed: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("Server returned HTTP {}", resp.status()));
     }
+
+    let is_resumed_206 = resp.status().as_u16() == 206 && existing_single > 0;
     if total_bytes == 0 {
-        total_bytes = resp.content_length().unwrap_or(0);
+        if let Some(cl) = resp.content_length() {
+            total_bytes = if is_resumed_206 {
+                existing_single + cl
+            } else {
+                cl
+            };
+        }
     }
 
-    let mut file = OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .open(&target_path)
-        .await
-        .map_err(|e| format!("Cannot create file: {e}"))?;
+    let mut file = if is_resumed_206 {
+        OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(true)
+            .open(&stream_part)
+            .await
+            .map_err(|e| format!("Cannot resume stream file: {e}"))?
+    } else {
+        OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&stream_part)
+            .await
+            .map_err(|e| format!("Cannot create temp stream file: {e}"))?
+    };
 
-    let mut downloaded = 0u64;
+    let mut downloaded = if is_resumed_206 { existing_single } else { 0u64 };
     let mut last_emit = Instant::now();
-    let mut last_bytes = 0u64;
+    let mut last_bytes = downloaded;
 
     while let Some(chunk) = resp
         .chunk()
@@ -682,7 +744,7 @@ async fn run_download_job(
 
         if last_emit.elapsed().as_millis() >= 160 {
             let elapsed = last_emit.elapsed().as_secs_f64().max(0.05);
-            let speed_bps = ((downloaded - last_bytes) as f64 / elapsed) as u64;
+            let speed_bps = ((downloaded.saturating_sub(last_bytes)) as f64 / elapsed) as u64;
             let pct = if total_bytes > 0 {
                 ((downloaded * 100) / total_bytes).min(100) as u8
             } else {
@@ -709,6 +771,10 @@ async fn run_download_job(
     file.flush()
         .await
         .map_err(|e| format!("Flush error: {e}"))?;
+    drop(file);
+
+    crate::paths::move_file_to_dest(&stream_part, &target_path).await?;
+    let _ = tokio::fs::remove_dir_all(&temp_dir).await;
 
     let final_total = total_bytes.max(downloaded);
     let _ = app.emit(
@@ -731,14 +797,30 @@ async fn run_download_job(
 async fn download_segment(
     client: reqwest::Client,
     url: String,
-    target_path: PathBuf,
+    part_path: PathBuf,
     start: u64,
     end: u64,
     cancel_flag: Arc<AtomicBool>,
     total_acc: Arc<AtomicU64>,
     seg_acc: Arc<AtomicU64>,
 ) -> Result<(), String> {
-    let range_header = format!("bytes={start}-{end}");
+    let expected_len = end.saturating_sub(start) + 1;
+    let existing_len = tokio::fs::metadata(&part_path)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0)
+        .min(expected_len);
+
+    if existing_len > 0 {
+        total_acc.fetch_add(existing_len, Ordering::Relaxed);
+        seg_acc.fetch_add(existing_len, Ordering::Relaxed);
+    }
+    if existing_len >= expected_len {
+        return Ok(());
+    }
+
+    let resume_start = start + existing_len;
+    let range_header = format!("bytes={resume_start}-{end}");
     let mut resp = client
         .get(&url)
         .header(RANGE, range_header)
@@ -750,16 +832,25 @@ async fn download_segment(
         return Err(format!("Segment HTTP {}", resp.status()));
     }
 
-    let mut file = OpenOptions::new()
-        .write(true)
-        .open(&target_path)
-        .await
-        .map_err(|e| format!("Segment file open failed: {e}"))?;
+    let mut file = if existing_len > 0 {
+        OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(true)
+            .open(&part_path)
+            .await
+            .map_err(|e| format!("Segment resume open failed: {e}"))?
+    } else {
+        OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&part_path)
+            .await
+            .map_err(|e| format!("Segment file create failed: {e}"))?
+    };
 
-    file.seek(std::io::SeekFrom::Start(start))
-        .await
-        .map_err(|e| format!("Segment seek failed: {e}"))?;
-
+    let mut written = existing_len;
     while let Some(chunk) = resp
         .chunk()
         .await
@@ -768,12 +859,17 @@ async fn download_segment(
         if cancel_flag.load(Ordering::Relaxed) {
             return Err("Paused".to_string());
         }
-        file.write_all(&chunk)
+        let remaining = expected_len.saturating_sub(written);
+        if remaining == 0 {
+            break;
+        }
+        let take = (chunk.len() as u64).min(remaining) as usize;
+        file.write_all(&chunk[..take])
             .await
             .map_err(|e| format!("Segment write failed: {e}"))?;
-        let len = chunk.len() as u64;
-        total_acc.fetch_add(len, Ordering::Relaxed);
-        seg_acc.fetch_add(len, Ordering::Relaxed);
+        written += take as u64;
+        total_acc.fetch_add(take as u64, Ordering::Relaxed);
+        seg_acc.fetch_add(take as u64, Ordering::Relaxed);
     }
 
     file.flush()
