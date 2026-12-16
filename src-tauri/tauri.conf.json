@@ -1,0 +1,65 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Thread Link",
+  "version": "0.1.0",
+  "identifier": "com.threadlink.app",
+  "build": {
+    "beforeDevCommand": "npm.cmd run dev",
+    "devUrl": "http://localhost:1422",
+    "beforeBuildCommand": "npm.cmd run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Thread Link",
+        "width": 1152,
+        "height": 640,
+        "minWidth": 820,
+        "minHeight": 540,
+        "center": true,
+        "visible": false,
+        "resizable": true,
+        "decorations": false,
+        "transparent": false,
+        "devtools": false,
+        "browserAcceleratorKeys": false,
+        "zoomHotkeysEnabled": false,
+        "generalAutofillEnabled": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost https://cdn.discordapp.com https://media.discordapp.com; media-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost https://cdn.discordapp.com https://media.discordapp.com; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'",
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["**"]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "nsis",
+    "resources": ["resources/*"],
+    "publisher": "Thread Link",
+    "category": "Utility",
+    "copyright": "Copyright (c) 2026 Thread Link",
+    "shortDescription": "Smart Multi-Threaded Download Manager",
+    "longDescription": "Smart multi-threaded download manager for Windows with browser and mobile sync.",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "offlineInstaller"
+      },
+      "bundleVCRuntime": true,
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "nsis/hooks.nsh"
+      }
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ]
+  }
+}

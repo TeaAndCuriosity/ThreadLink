@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "Thread Link — Smart Download Manager",
+  "short_name": "Thread Link",
+  "version": "0.2.0",
+  "description": "Capture browser downloads, HTML5 video/audio streams, right-click links, and batch links into Thread Link.",
+  "icons": {
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Thread Link (Click to toggle)",
+    "default_icon": {
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "permissions": [
+    "downloads",
+    "contextMenus",
+    "storage",
+    "activeTab",
+    "scripting",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "*://*/*"
+  ]
+}

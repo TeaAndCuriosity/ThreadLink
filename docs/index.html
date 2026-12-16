@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ThreadLink — Windows Download Manager</title>
+    <link rel="icon" type="image/svg+xml" href="icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <nav class="site-nav">
+      <div class="nav-inner">
+        <a class="brand" href="index.html">
+          <img src="icon.svg" alt="" width="22" height="22" />
+          <span>ThreadLink</span>
+        </a>
+        <div class="nav-links">
+          <a href="index.html">Overview</a>
+          <a href="roadmap.html">Progress</a>
+          <a href="plugins.html">Plugins &amp; SDK</a>
+        </div>
+      </div>
+    </nav>
+
+    <main>
+      <header class="hero">
+        <div>
+          <h1>ThreadLink</h1>
+          <p class="subtitle">
+            Multi-threaded Windows download manager built with Tauri 2, Rust, and React.
+          </p>
+        </div>
+        <div class="actions">
+          <a class="btn btn-primary" href="roadmap.html">View Milestones</a>
+          <a class="btn" href="plugins.html">Plugin SDK</a>
+        </div>
+      </header>
+
+      <section>
+        <h2>Interface Layout</h2>
+        <div class="card">
+          <pre class="ascii-preview">+--------------------------------------------------------------------------+
+| ThreadLink   Tasks  File  Downloads  View  Devices  Help        [_][o][X]|
++--------------------------------------------------------------------------+
+| [Add URL] [Batch] | [Resume] [Stop] [Delete] | [Options] [Queue] [Bridge]|
++--------------+-----------------------------------------------------------+
+| All          | [ ] File Name        Size    Status   Trend   Speed   ETA |
+|  Programs    |-----------------------------------------------------------|
+|  Archive     | [ ] release.iso      4.7 GB  [|||| ]  _/\__   14 MB/s 3m  |
+|  Documents   | [x] archive.zip      420 MB  [|||  ]  _/\_    8 MB/s  28s |
+|  Videos      |-----------------------------------------------------------|
+|  Pictures    | Double-click entry -> Live Transfer graph + connections   |
+|  Rhythm      |                                                           |
+|  Plugins     |                                                           |
++--------------+-----------------------------------------------------------+</pre>
+        </div>
+      </section>
+
+      <section>
+        <h2>Core Capabilities</h2>
+        <div class="grid">
+          <div class="card">
+            <p class="item-title">Parallel Range Engine</p>
+            <p class="item-desc">
+              Splits HTTP Range downloads across 4 to 16 connections in Rust with pause, resume, and redownload support.
+            </p>
+          </div>
+          <div class="card">
+            <p class="item-title">Live Telemetry Screen</p>
+            <p class="item-desc">
+              Includes a 60-second throughput graph (smooth or step), connection start-position bar, and per-stream status list.
+            </p>
+          </div>
+          <div class="card">
+            <p class="item-title">Browser Integration</p>
+            <p class="item-desc">
+              Manifest V3 Chrome, Edge, and Firefox extensions under Extension/ with 1-click enable/disable toggles.
+            </p>
+          </div>
+          <div class="card">
+            <p class="item-title">Fonts, Icons &amp; Plugins</p>
+            <p class="item-desc">
+              Supports custom Windows fonts, .zip/.json icon pack imports, and modular third-party JSON plugin manifests.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>ThreadLink Desktop Download Manager</span>
+      <span>Built with Tauri 2 + Rust + React</span>
+    </footer>
+
+    <script src="app.js"></script>
+  </body>
+</html>

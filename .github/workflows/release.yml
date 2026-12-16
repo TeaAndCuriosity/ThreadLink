@@ -1,0 +1,85 @@
+name: Release ThreadLink Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0-beta.1)"
+        required: true
+        default: "v0.1.0-beta.1"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: package-lock.json
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust cargo artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src-tauri/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+
+      - name: Install frontend dependencies & Tauri CLI
+        run: |
+          npm.cmd ci
+          cargo install tauri-cli --version "^2" --locked
+
+      - name: Fetch bundled media tools and WebView2 Legacy Runtime
+        run: |
+          .\scripts\fetch-deps.ps1 -IncludeLegacy
+
+      - name: Determine release version
+        id: ver
+        run: |
+          $rawTag = "${{ github.ref_name }}"
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $rawTag = "${{ inputs.tag }}"
+          }
+          $clean = $rawTag.TrimStart('v', 'V')
+          $isPre = if ($clean -match "-") { "true" } else { "false" }
+          "tag=$rawTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$clean" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "prerelease=$isPre" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Build Portable ZIP, Offline Setup & Legacy Win7/8 Setup
+        run: |
+          .\scripts\build-release.ps1 -Version "${{ steps.ver.outputs.version }}" -IncludeLegacy
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: "Thread Link ${{ steps.ver.outputs.tag }}"
+          prerelease: ${{ steps.ver.outputs.prerelease }}
+          generate_release_notes: true
+          files: |
+            release/ThreadLink-*-portable-x64.zip
+            release/ThreadLink-*-offline-setup-x64.exe
+            release/ThreadLink-*-legacy-win7-win8-setup-x64.exe
+            release/SHA256SUMS.txt

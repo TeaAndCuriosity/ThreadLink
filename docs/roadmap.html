@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Progress &amp; Milestones — ThreadLink</title>
+    <link rel="icon" type="image/svg+xml" href="icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <nav class="site-nav">
+      <div class="nav-inner">
+        <a class="brand" href="index.html">
+          <img src="icon.svg" alt="" width="22" height="22" />
+          <span>ThreadLink</span>
+        </a>
+        <div class="nav-links">
+          <a href="index.html">Overview</a>
+          <a href="roadmap.html">Progress</a>
+          <a href="plugins.html">Plugins &amp; SDK</a>
+        </div>
+      </div>
+    </nav>
+
+    <main>
+      <header class="hero">
+        <div>
+          <h1>Progress &amp; Milestones</h1>
+          <p class="subtitle">
+            Tracking implemented modules and planned extensions across desktop and browser tools.
+          </p>
+        </div>
+      </header>
+
+      <section>
+        <div class="filter-bar">
+          <button type="button" class="btn filter-btn is-active" data-filter="all">All</button>
+          <button type="button" class="btn filter-btn" data-filter="done">Done</button>
+          <button type="button" class="btn filter-btn" data-filter="next">Next</button>
+          <button type="button" class="btn filter-btn" data-filter="planned">Planned</button>
+        </div>
+
+        <div class="card">
+          <table class="milestone-table">
+            <thead>
+              <tr>
+                <th>Milestone</th>
+                <th>Area</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-status="done">
+                <td>Parallel HTTP Range download engine (4x-16x)</td>
+                <td>Core Engine</td>
+                <td><span class="badge">[DONE]</span></td>
+              </tr>
+              <tr data-status="done">
+                <td>Native Windows shell icons, clipboard, and folder selection</td>
+                <td>Windows Shell</td>
+                <td><span class="badge">[DONE]</span></td>
+              </tr>
+              <tr data-status="done">
+                <td>Inline table sparklines, Check All, and Live Transfer telemetry</td>
+                <td>UI &amp; UX</td>
+                <td><span class="badge">[DONE]</span></td>
+              </tr>
+              <tr data-status="done">
+                <td>Fonts customizer, speed unit toggle, and icon pack importer</td>
+                <td>Appearance</td>
+                <td><span class="badge">[DONE]</span></td>
+              </tr>
+              <tr data-status="done">
+                <td>Local Plugin Manifest Host and Extensions folder structure</td>
+                <td>Extensibility</td>
+                <td><span class="badge">[DONE]</span></td>
+              </tr>
+              <tr data-status="next">
+                <td>Sandboxed external script execution for installed resolver plugins</td>
+                <td>Plugin SDK</td>
+                <td><span class="badge">[NEXT]</span></td>
+              </tr>
+              <tr data-status="next">
+                <td>Live per-slot SVG icon overrides from imported zip icon packs</td>
+                <td>Icon Packs</td>
+                <td><span class="badge">[NEXT]</span></td>
+              </tr>
+              <tr data-status="planned">
+                <td>Chrome Web Store, Edge Add-ons, and AMO store registry hooks</td>
+                <td>Distribution</td>
+                <td><span class="badge">[PLANNED]</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>ThreadLink Roadmap</span>
+      <span>See Documents/ROADMAP.md for full ASCII chart</span>
+    </footer>
+
+    <script src="app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,352 @@
+import { useEffect, useRef, useState } from "react";
+import { LogicalSize } from "@tauri-apps/api/dpi";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { FolderRegular } from "@fluentui/react-icons";
+import { downloadClient } from "../services/downloadClient";
+import type { CategoryDef } from "../types";
+import CustomSelect from "./CustomSelect";
+import { CloseIcon, DownloadIcon, PasteIcon } from "./WinIcons";
+
+interface AddUrlFormProps {
+  downloadDir: string;
+  categories: CategoryDef[];
+  onCancel: () => void;
+  onSubmitUrl: (
+    url: string,
+    categoryOverride?: string,
+    customDir?: string,
+  ) => Promise<void>;
+}
+
+export function AddUrlForm({
+  downloadDir,
+  categories,
+  onCancel,
+  onSubmitUrl,
+}: AddUrlFormProps) {
+  const [urlInput, setUrlInput] = useState("");
+  const [saveTarget, setSaveTarget] = useState<string>("default");
+  const [customDir, setCustomDir] = useState<string | undefined>(undefined);
+  const [authExpanded, setAuthExpanded] = useState(false);
+  const [saveMenuOpen, setSaveMenuOpen] = useState(false);
+  const [login, setLogin] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setTimeout(() => inputRef.current?.focus(), 40);
+  }, []);
+
+  // Keep native Add New Download subwindow compact (238px) and expand cleanly when options/dropdown open
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    const win = getCurrentWindow();
+    if (win.label !== "add-url") return;
+    const h = saveMenuOpen
+      ? 368
+      : authExpanded
+        ? 316
+        : statusNote || errorMsg
+          ? 262
+          : 238;
+    void win.setSize(new LogicalSize(520, h)).catch(() => {});
+  }, [authExpanded, saveMenuOpen, statusNote, errorMsg]);
+
+  const handlePaste = async () => {
+    const txt = await downloadClient.readClipboardText();
+    if (txt.trim()) setUrlInput(txt.trim());
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    let finalUrl = urlInput.trim();
+    if (!finalUrl) return;
+
+    if (authExpanded && login.trim()) {
+      try {
+        const parsed = new URL(finalUrl);
+        parsed.username = login.trim();
+        parsed.password = password;
+        finalUrl = parsed.toString();
+      } catch {
+        // Keep raw URL
+      }
+    }
+
+    setErrorMsg(null);
+    setStatusNote("Checking link...");
+    setBusy(true);
+    try {
+      await onSubmitUrl(
+        finalUrl,
+        saveTarget === "default" ? undefined : saveTarget,
+        customDir,
+      );
+      setUrlInput("");
+      setCustomDir(undefined);
+      setLogin("");
+      setPassword("");
+      setAuthExpanded(false);
+      onCancel();
+      void downloadClient.closeSubwindow("add-url");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+      setStatusNote(null);
+    }
+  };
+
+  const handleBrowseFolder = async () => {
+    const picked = await downloadClient.browseFolder("Select Save Location");
+    if (picked) {
+      setCustomDir(picked);
+    }
+  };
+
+  const saveOptions = [
+    { value: "default", label: "Default Location" },
+    ...categories.map((c) => ({
+      value: c.id,
+      label: c.label,
+    })),
+  ];
+
+  const activeFolderLabel = customDir
+    ? customDir
+    : saveTarget === "default"
+      ? downloadDir
+      : `${downloadDir}\\${categories.find((c) => c.id === saveTarget)?.label ?? saveTarget}`;
+
+  return (
+    <form
+      style={{ display: "flex", flexDirection: "column", gap: 10, paddingTop: 2 }}
+      onSubmit={(e) => void handleSubmit(e)}
+    >
+      {/* URL Field */}
+      <div className="win-field">
+        <label htmlFor="tl-add-url" className="win-field-label">
+          URL
+        </label>
+        <div className="kv-input-wrap">
+          <input
+            id="tl-add-url"
+            ref={inputRef}
+            type="url"
+            className="kv-input-bare"
+            placeholder="Paste any file, video, playlist, or channel URL..."
+            value={urlInput}
+            onChange={(e) => setUrlInput(e.target.value)}
+            required
+          />
+          <button
+            type="button"
+            className="kv-input-inside-btn"
+            title="Paste from clipboard"
+            onClick={() => void handlePaste()}
+          >
+            <PasteIcon />
+          </button>
+        </div>
+      </div>
+
+      {/* Save To + Modify Location Row */}
+      <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <CustomSelect
+              label="Save To"
+              ariaLabel="Save To"
+              value={saveTarget}
+              options={saveOptions}
+              onOpenChange={setSaveMenuOpen}
+              onChange={(val) => {
+                setSaveTarget(val);
+                setCustomDir(undefined);
+              }}
+            />
+          </div>
+          <button
+            type="button"
+            className="shell-pill-secondary kv-rect-btn"
+            style={{ height: 36, flexShrink: 0 }}
+            onClick={() => void handleBrowseFolder()}
+            title="Choose custom destination folder"
+          >
+            <FolderRegular style={{ width: 15, height: 15 }} />
+            <span>Modify</span>
+          </button>
+        </div>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+            fontSize: 11.5,
+            color: "var(--on-surface-variant)",
+            paddingLeft: 2,
+          }}
+        >
+          <span
+            style={{
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+            title={activeFolderLabel}
+          >
+            {activeFolderLabel}
+          </span>
+          {customDir && (
+            <button
+              type="button"
+              className="tl-text-action"
+              style={{ flexShrink: 0, fontSize: 11.5 }}
+              onClick={() => setCustomDir(undefined)}
+            >
+              Reset
+            </button>
+          )}
+        </div>
+      </div>
+
+      {authExpanded && (
+        <div className="tl-idmdlg-auth-fields" style={{ marginTop: 2 }}>
+          <label>
+            <span>Login</span>
+            <input
+              type="text"
+              className="fluent-input"
+              value={login}
+              onChange={(e) => setLogin(e.target.value)}
+            />
+          </label>
+          <label>
+            <span>Password</span>
+            <input
+              type="password"
+              className="fluent-input"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </label>
+        </div>
+      )}
+
+      {statusNote && (
+        <div style={{ fontSize: 12, color: "var(--primary)" }}>{statusNote}</div>
+      )}
+
+      {errorMsg && (
+        <div style={{ fontSize: 12, color: "var(--error)" }}>{errorMsg}</div>
+      )}
+
+      {/* Compact Footer Row: Expand Options on Left + Cancel / Download on Right */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 10,
+          marginTop: "auto",
+          paddingTop: 2,
+        }}
+      >
+        <button
+          type="button"
+          className="tl-auth-toggle"
+          onClick={() => setAuthExpanded((v) => !v)}
+        >
+          <span>{authExpanded ? "▾" : "▸"}</span>
+          <span>{authExpanded ? "Hide options" : "More options"}</span>
+        </button>
+
+        <div style={{ display: "flex", gap: 8 }}>
+          <button
+            type="button"
+            className="shell-pill-secondary kv-rect-btn"
+            onClick={onCancel}
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="primary-btn compact-btn"
+            disabled={!urlInput.trim() || busy}
+          >
+            {busy ? "Checking..." : "Download"}
+          </button>
+        </div>
+      </div>
+    </form>
+  );
+}
+
+interface AddUrlModalProps {
+  open: boolean;
+  downloadDir: string;
+  categories: CategoryDef[];
+  onClose: () => void;
+  onSubmitUrl: (
+    url: string,
+    categoryOverride?: string,
+    customDir?: string,
+  ) => Promise<void>;
+}
+
+export default function AddUrlModal({
+  open,
+  downloadDir,
+  categories,
+  onClose,
+  onSubmitUrl,
+}: AddUrlModalProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div className="tl-modal-backdrop" onMouseDown={onClose}>
+      <div
+        className="tl-idmdlg fluent-card"
+        style={{ width: 560 }}
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <div className="tl-idmdlg-titlebar">
+          <div className="tl-idmdlg-title-left">
+            <DownloadIcon />
+            <span>Add New Download</span>
+          </div>
+          <button
+            type="button"
+            className="caption-btn"
+            aria-label="Close"
+            onClick={onClose}
+          >
+            <CloseIcon />
+          </button>
+        </div>
+
+        <div className="tl-idmdlg-body">
+          <AddUrlForm
+            downloadDir={downloadDir}
+            categories={categories}
+            onCancel={onClose}
+            onSubmitUrl={onSubmitUrl}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

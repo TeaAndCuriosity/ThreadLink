@@ -1,0 +1,3193 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  AddRegular,
+  ArrowCounterclockwiseRegular,
+  ArrowDownloadRegular,
+  ArrowDownRegular,
+  ArrowSyncRegular,
+  ArrowUpRegular,
+  DeleteRegular,
+  DismissRegular,
+  EditRegular,
+  FolderOpenRegular,
+  PanelLeftContractRegular,
+  PanelLeftExpandRegular,
+  PuzzlePieceRegular,
+} from "@fluentui/react-icons";
+import { emit, listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import AddUrlModal, { AddUrlForm } from "./components/AddUrlModal";
+import BatchGrabberView from "./components/BatchGrabberView";
+import BrandLogo from "./components/BrandLogo";
+import CategoryModal, { renderCategoryIconById } from "./components/CategoryModal";
+import CommandRibbon from "./components/CommandRibbon";
+import ConfirmDownloadView, {
+  type ConfirmedDownloadPayload,
+  type PendingConfirmDownload,
+} from "./components/ConfirmDownloadView";
+import CustomizeToolbarView from "./components/CustomizeToolbarView";
+import DeleteConfirmModal from "./components/DeleteConfirmModal";
+import DevicesView from "./components/DevicesView";
+import DownloadCompleteView, {
+  HIDE_COMPLETE_DLG_KEY,
+  type CompletedDownloadNotice,
+} from "./components/DownloadCompleteView";
+import DownloadDetailsModal, {
+  DownloadDetailsPanel,
+} from "./components/DownloadDetailsModal";
+import DownloadsView from "./components/DownloadsView";
+import MediaDownloadModal, {
+  MediaDownloadPanel,
+} from "./components/MediaDownloadModal";
+import PluginsView from "./components/PluginsView";
+import SettingsView from "./components/SettingsView";
+import SubWindowShell from "./components/SubWindowShell";
+import TitleBar from "./components/TitleBar";
+import {
+  BoltIcon,
+  CheckIcon,
+  DownloadIcon,
+  ExternalLinkIcon,
+  PasteIcon,
+  PauseIcon,
+  SettingsIcon,
+  VideoFileIcon,
+} from "./components/WinIcons";
+import {
+  APP_CONFIG,
+  DEFAULT_CATEGORIES,
+  DEFAULT_ENGINE_CONFIG,
+  NAV_ITEMS,
+} from "./config/appConfig";
+import {
+  loadToolbarPrefs,
+  TOOLBAR_STORAGE_KEY,
+  type ToolbarPrefs,
+} from "./config/toolbarConfig";
+import { downloadClient, isTauriRuntime } from "./services/downloadClient";
+import {
+  cleanDownloadName,
+  setStoredSpeedUnit,
+  type SpeedUnit,
+} from "./utils/formatters";
+import type {
+  AppSettings,
+  CategoryDef,
+  CategoryFilter,
+  DownloadEngineConfig,
+  DownloadProgressEvent,
+  DownloadTask,
+  MainNavView,
+  MediaEntry,
+  MediaIndexResult,
+  NavIconId,
+  UpdateCheckResult,
+} from "./types";
+
+const DEFAULT_SETTINGS: AppSettings = {
+  theme: "light",
+  cornerStyle: "rounded",
+  accentColor: "blue",
+  alwaysOnTop: false,
+  sidebarDefaultCollapsed: false,
+  fontFamily: "Manrope",
+  iconPack: "fluent",
+  autoCheckUpdates: true,
+  betaUpdates: true,
+};
+
+function resolveFontStack(font: string): string {
+  const f = (font || "Manrope").trim();
+  switch (f) {
+    case "Manrope":
+      return '"Manrope", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+    case "Segoe UI":
+      return '"Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+    case "Inter":
+      return '"Inter", "Segoe UI Variable", system-ui, sans-serif';
+    case "Cascadia Mono":
+      return '"Cascadia Mono", "Consolas", monospace';
+    case "Georgia":
+      return '"Georgia", "Times New Roman", serif';
+    default:
+      return `"${f.replace(/"/g, "")}", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif`;
+  }
+}
+
+const STORAGE_KEYS = {
+  settings: "threadlink_settings_v1",
+  sidebarCollapsed: "threadlink_sidebar_collapsed_v1",
+  sidebarWidth: "threadlink_sidebar_width_v1",
+  tasks: "threadlink_tasks_v1",
+  speedHistory: "threadlink_speed_history_v1",
+  categories: "threadlink_categories_v1",
+  pendingMedia: "threadlink_pending_media_v1",
+  pendingConfirm: "threadlink_pending_confirm_v1",
+  completedNotice: "threadlink_completed_notice_v1",
+  detailsTaskId: "threadlink_details_task_id_v1",
+};
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function isKnownMediaSite(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return [
+      "youtube.com",
+      "youtu.be",
+      "vimeo.com",
+      "dailymotion.com",
+      "dai.ly",
+      "twitch.tv",
+      "soundcloud.com",
+      "tiktok.com",
+      "instagram.com",
+      "facebook.com",
+      "fb.watch",
+      "x.com",
+      "twitter.com",
+      "reddit.com",
+      "v.redd.it",
+      "bilibili.com",
+      "b23.tv",
+      "rumble.com",
+      "kick.com",
+      "odysee.com",
+      "streamable.com",
+      "loom.com",
+      "ted.com",
+      "bandcamp.com",
+    ].some((d) => host === d || host.endsWith(`.${d}`));
+  } catch {
+    return false;
+  }
+}
+
+function inferCategoryFromMime(mime: string): string | null {
+  const m = mime.toLowerCase();
+  if (m.startsWith("video/")) return "videos";
+  if (m.startsWith("audio/")) return "rhythm";
+  if (m.startsWith("image/")) return "pictures";
+  if (m === "application/pdf" || m.startsWith("text/plain")) return "documents";
+  if (m.includes("zip") || m.includes("compressed") || m.includes("tar")) {
+    return "archive";
+  }
+  if (m.includes("msdownload") || m.includes("msi") || m.includes("executable")) {
+    return "programs";
+  }
+  return null;
+}
+
+function renderNavIcon(icon: NavIconId) {
+  switch (icon) {
+    case "all":
+      return <ArrowDownloadRegular />;
+    case "active":
+      return <BoltIcon />;
+    case "queued":
+      return <PauseIcon />;
+    case "completed":
+      return <CheckIcon />;
+    case "batch":
+      return <DownloadIcon />;
+    case "media":
+      return <VideoFileIcon />;
+    case "devices":
+      return <ExternalLinkIcon />;
+  }
+}
+
+export default function App() {
+  const isTauri = isTauriRuntime();
+  const windowLabel = isTauri ? getCurrentWindow().label : "main";
+  const isMainWindow = windowLabel === "main";
+
+  const [settings, setSettings] = useState<AppSettings>(() => ({
+    ...DEFAULT_SETTINGS,
+    ...readJson<Partial<AppSettings>>(STORAGE_KEYS.settings, {}),
+  }));
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    window.matchMedia("(prefers-color-scheme: dark)").matches,
+  );
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
+    readJson<boolean>(
+      STORAGE_KEYS.sidebarCollapsed,
+      readJson<Partial<AppSettings>>(STORAGE_KEYS.settings, {})
+        .sidebarDefaultCollapsed ?? false,
+    ),
+  );
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    const saved = readJson<number>(STORAGE_KEYS.sidebarWidth, 186);
+    return typeof saved === "number" && saved >= 150 && saved <= 320
+      ? saved
+      : 186;
+  });
+  const [resizingSidebar, setResizingSidebar] = useState<boolean>(false);
+
+  const [engineConfig, setEngineConfig] = useState<DownloadEngineConfig>(
+    DEFAULT_ENGINE_CONFIG,
+  );
+  const [, setSpeedUnitVersion] = useState<SpeedUnit>("MB/s");
+  const [toolbarPrefs, setToolbarPrefs] =
+    useState<ToolbarPrefs>(loadToolbarPrefs);
+  const [tasks, setTasks] = useState<DownloadTask[]>(() =>
+    readJson<DownloadTask[]>(STORAGE_KEYS.tasks, []),
+  );
+  const tasksRef = useRef<DownloadTask[]>(tasks);
+  tasksRef.current = tasks;
+  const completedNotifiedIdsRef = useRef<Set<string>>(new Set());
+  const [speedHistory, setSpeedHistory] = useState<Record<string, number[]>>(
+    () => readJson<Record<string, number[]>>(STORAGE_KEYS.speedHistory, {}),
+  );
+  const lastSpeedSampleAtRef = useRef<Record<string, number>>({});
+  const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
+  const [deleteConfirmIds, setDeleteConfirmIds] = useState<string[]>([]);
+  const prefetchMapRef = useRef<
+    Record<
+      string,
+      {
+        task: DownloadTask;
+        speedHistory: number[];
+        initialDir?: string;
+      }
+    >
+  >({});
+  const [detailsTaskId, setDetailsTaskId] = useState<string | null>(() =>
+    windowLabel === "details"
+      ? window.localStorage.getItem(STORAGE_KEYS.detailsTaskId)
+      : null,
+  );
+
+  // Browser-preview modal fallbacks (when !isTauri)
+  const [addUrlOpen, setAddUrlOpen] = useState<boolean>(false);
+  const [optionsModalOpen, setOptionsModalOpen] = useState<boolean>(false);
+  const [mediaModalResult, setMediaModalResult] =
+    useState<MediaIndexResult | null>(() =>
+      windowLabel === "media-picker"
+        ? readJson<MediaIndexResult | null>(STORAGE_KEYS.pendingMedia, null)
+        : null,
+    );
+  const [confirmPayload, setConfirmPayload] =
+    useState<PendingConfirmDownload | null>(() =>
+      windowLabel === "confirm-download"
+        ? readJson<PendingConfirmDownload | null>(
+            STORAGE_KEYS.pendingConfirm,
+            null,
+          )
+        : null,
+    );
+  const [completedNotice, setCompletedNotice] =
+    useState<CompletedDownloadNotice | null>(() =>
+      windowLabel === "download-complete"
+        ? readJson<CompletedDownloadNotice | null>(
+            STORAGE_KEYS.completedNotice,
+            null,
+          )
+        : null,
+    );
+  const [mediaSwitching, setMediaSwitching] = useState<boolean>(false);
+
+  const [categories, setCategories] = useState<CategoryDef[]>(() => {
+    const stored = readJson<CategoryDef[]>(
+      STORAGE_KEYS.categories,
+      DEFAULT_CATEGORIES,
+    );
+    const migratedKey = "threadlink_cat_ext_migrated_v2";
+    try {
+      if (window.localStorage.getItem(migratedKey) === "1") {
+        return stored;
+      }
+      const defaultsById = new Map(DEFAULT_CATEGORIES.map((c) => [c.id, c]));
+      const merged = stored.map((cat) => {
+        const def = defaultsById.get(cat.id);
+        if (!def) return cat;
+        const extSet = new Set([
+          ...cat.extensions.map((e) => e.toLowerCase()),
+          ...def.extensions,
+        ]);
+        return { ...cat, extensions: Array.from(extSet) };
+      });
+      window.localStorage.setItem(migratedKey, "1");
+      return merged;
+    } catch {
+      return stored;
+    }
+  });
+  const [categoryMenu, setCategoryMenu] = useState<{
+    cat: CategoryDef;
+    x: number;
+    y: number;
+  } | null>(null);
+  const categoryMenuRef = useRef<HTMLDivElement>(null);
+  const [categoryMenuAdjustedPos, setCategoryMenuAdjustedPos] = useState<{
+    left: number;
+    top: number;
+  } | null>(null);
+  const [dragCatState, setDragCatState] = useState<{
+    dragId: string;
+    overId: string | null;
+    position: "before" | "after";
+  } | null>(null);
+  const catDragMovedRef = useRef(false);
+  const [categoryModalState, setCategoryModalState] = useState<{
+    open: boolean;
+    editing: CategoryDef | null;
+  }>({ open: false, editing: null });
+  const [folderNotice, setFolderNotice] = useState<{
+    id: number;
+    categoryId: string;
+    title: string;
+    detail: string;
+  } | null>(null);
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null);
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
+
+  // Navigation history stack (main window)
+  const [navHistory, setNavHistory] = useState<MainNavView[]>(["all"]);
+  const [navIndex, setNavIndex] = useState<number>(0);
+  const activeNav: MainNavView = navHistory[navIndex] ?? "all";
+
+  const navigateTo = useCallback(
+    (view: MainNavView) => {
+      if (isTauri && isMainWindow) {
+        if (view === "batch") {
+          void downloadClient.openSubwindow({
+            label: "batch",
+            title: "Batch Grabber",
+            width: 640,
+            height: 460,
+            minWidth: 460,
+            minHeight: 340,
+          });
+          return;
+        }
+        if (view === "devices") {
+          void downloadClient.openSubwindow({
+            label: "devices",
+            title: "Browser Extensions",
+            width: 720,
+            height: 430,
+            minWidth: 500,
+            minHeight: 340,
+          });
+          return;
+        }
+        if (view === "plugins") {
+          void downloadClient.openSubwindow({
+            label: "plugins",
+            title: "Plugins",
+            width: 880,
+            height: 600,
+            minWidth: 680,
+            minHeight: 460,
+          });
+          return;
+        }
+        if (view === "settings") {
+          void downloadClient.openOptionsWindow();
+          return;
+        }
+      }
+
+      setNavHistory((prev) => {
+        if (prev[navIndex] === view) return prev;
+        const sliced = prev.slice(0, navIndex + 1);
+        sliced.push(view);
+        setNavIndex(sliced.length - 1);
+        return sliced;
+      });
+    },
+    [navIndex, isTauri, isMainWindow],
+  );
+
+  const goBack = useCallback(() => {
+    setNavIndex((i) => Math.max(0, i - 1));
+  }, []);
+
+  const goForward = useCallback(() => {
+    setNavIndex((i) => Math.min(navHistory.length - 1, i + 1));
+  }, [navHistory.length]);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  const resolvedDark =
+    settings.theme === "dark" || (settings.theme === "system" && systemDark);
+  useEffect(() => {
+    document.documentElement.setAttribute(
+      "data-theme",
+      resolvedDark ? "dark" : "light",
+    );
+    document.documentElement.setAttribute("data-corners", settings.cornerStyle);
+    document.documentElement.setAttribute(
+      "data-accent",
+      settings.accentColor || "blue",
+    );
+    document.documentElement.setAttribute(
+      "data-icon-pack",
+      settings.iconPack || "fluent",
+    );
+    document.documentElement.style.setProperty(
+      "--font-ui",
+      resolveFontStack(settings.fontFamily),
+    );
+  }, [
+    resolvedDark,
+    settings.cornerStyle,
+    settings.accentColor,
+    settings.fontFamily,
+    settings.iconPack,
+  ]);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    void (async () => {
+      try {
+        const [savedSettings, savedEngine, defaultPaths] = await Promise.all([
+          downloadClient.getSettings(),
+          downloadClient.getEngineConfig(),
+          downloadClient.getDefaultPaths(),
+        ]);
+        if (savedSettings) setSettings(savedSettings);
+        setEngineConfig((prev) => ({
+          ...prev,
+          ...(savedEngine ?? {}),
+          threadsPerFile: Math.max(
+            4,
+            savedEngine?.threadsPerFile ?? prev.threadsPerFile,
+          ),
+          downloadDir:
+            savedEngine?.downloadDir ||
+            defaultPaths.downloadDir ||
+            prev.downloadDir,
+        }));
+      } catch {
+        // Fallback to defaults
+      }
+    })();
+  }, [isTauri]);
+
+  // On main-window boot, reconcile any tasks left in "downloading" state from a prior session:
+  // if their final output file already exists on disk (no live worker survives app restart),
+  // mark them completed with their true disk size; otherwise mark them paused with 0 speed.
+  const reconciledBootRef = useRef(false);
+  useEffect(() => {
+    if (!isTauri || !isMainWindow || reconciledBootRef.current) return;
+    reconciledBootRef.current = true;
+    const stale = tasks.filter((t) => t.status === "downloading");
+    if (stale.length === 0) return;
+    const paths = stale.map((t) => t.savePath).filter(Boolean);
+    void (async () => {
+      try {
+        const diskSizes =
+          paths.length > 0 ? await downloadClient.inspectSavedFiles(paths) : {};
+        setTasks((prev) =>
+          prev.map((t) => {
+            if (t.status !== "downloading") return t;
+            const diskSize = t.savePath ? diskSizes[t.savePath] : undefined;
+            if (typeof diskSize === "number" && diskSize > 0) {
+              return {
+                ...t,
+                status: "completed",
+                downloadedBytes: diskSize,
+                totalBytes: diskSize,
+                speedBps: 0,
+                segmentProgress: Array(Math.max(1, t.threads)).fill(100),
+                error: undefined,
+              };
+            }
+            return {
+              ...t,
+              status: "paused",
+              speedBps: 0,
+            };
+          }),
+        );
+      } catch {
+        // Ignore inspection errors on startup
+      }
+    })();
+  }, [isTauri, isMainWindow, tasks]);
+
+  // Persist tasks (main window only writes, sub-windows read)
+  useEffect(() => {
+    if (!isMainWindow) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.tasks, JSON.stringify(tasks));
+    } catch {
+      // Ignore quota
+    }
+    if (isTauri) {
+      void emit("tasks://synced", tasks);
+    }
+  }, [tasks, isMainWindow, isTauri]);
+
+  // Persist speed history so Live Transfer displays Avg/Peak & curve even after completion
+  useEffect(() => {
+    if (!isMainWindow) return;
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.speedHistory,
+        JSON.stringify(speedHistory),
+      );
+    } catch {
+      // Ignore quota
+    }
+  }, [speedHistory, isMainWindow]);
+
+  useEffect(() => {
+    if (!folderNotice) return;
+    const t = window.setTimeout(() => setFolderNotice(null), 9000);
+    return () => window.clearTimeout(t);
+  }, [folderNotice]);
+
+  // Silent startup check against GitHub Releases (once per launch when enabled)
+  const updateCheckedBootRef = useRef(false);
+  useEffect(() => {
+    if (!isTauri || !isMainWindow || updateCheckedBootRef.current) return;
+    if (settings.autoCheckUpdates === false) return;
+    updateCheckedBootRef.current = true;
+    const timer = window.setTimeout(() => {
+      void downloadClient
+        .checkForUpdates(settings.betaUpdates !== false)
+        .then((res) => {
+          if (res.updateAvailable) {
+            setAvailableUpdate(res);
+          }
+        })
+        .catch(() => {
+          // Offline or no releases published yet
+        });
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [isTauri, isMainWindow, settings.autoCheckUpdates, settings.betaUpdates]);
+
+  useEffect(() => {
+    if (!isMainWindow) return;
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.categories,
+        JSON.stringify(categories),
+      );
+    } catch {
+      // Ignore
+    }
+    if (isTauri) {
+      void emit("categories://updated", categories);
+    }
+  }, [categories, isMainWindow, isTauri]);
+
+  useLayoutEffect(() => {
+    if (!categoryMenu || !categoryMenuRef.current) {
+      setCategoryMenuAdjustedPos(null);
+      return;
+    }
+    const rect = categoryMenuRef.current.getBoundingClientRect();
+    const left = Math.max(8, Math.min(categoryMenu.x, window.innerWidth - rect.width - 8));
+    const top = Math.max(8, Math.min(categoryMenu.y, window.innerHeight - rect.height - 8));
+    setCategoryMenuAdjustedPos({ left, top });
+  }, [categoryMenu]);
+
+  useEffect(() => {
+    if (!categoryMenu) return;
+    const onDown = () => setCategoryMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCategoryMenu(null);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [categoryMenu]);
+
+  // Sync settings/engine across all windows
+  useEffect(() => {
+    if (!isTauri) return;
+    let unlistenSettings: (() => void) | undefined;
+    let unlistenEngine: (() => void) | undefined;
+
+    void listen<AppSettings>("settings://updated", (e) => {
+      setSettings(e.payload);
+      window.localStorage.setItem(
+        STORAGE_KEYS.settings,
+        JSON.stringify(e.payload),
+      );
+    }).then((fn) => {
+      unlistenSettings = fn;
+    });
+
+    void listen<DownloadEngineConfig>("engine://updated", (e) => {
+      setEngineConfig(e.payload);
+    }).then((fn) => {
+      unlistenEngine = fn;
+    });
+
+    let unlistenToolbar: (() => void) | undefined;
+    void listen<ToolbarPrefs>("toolbar://updated", (e) => {
+      setToolbarPrefs(e.payload);
+      try {
+        window.localStorage.setItem(
+          TOOLBAR_STORAGE_KEY,
+          JSON.stringify(e.payload),
+        );
+      } catch {
+        // Ignore
+      }
+    }).then((fn) => {
+      unlistenToolbar = fn;
+    });
+
+    let unlistenSpeedUnit: (() => void) | undefined;
+    void listen<SpeedUnit>("speedunit://updated", (e) => {
+      setStoredSpeedUnit(e.payload);
+      setSpeedUnitVersion(e.payload);
+    }).then((fn) => {
+      unlistenSpeedUnit = fn;
+    });
+
+    let unlistenCategories: (() => void) | undefined;
+    if (!isMainWindow) {
+      void listen<CategoryDef[]>("categories://updated", (e) => {
+        setCategories(e.payload);
+      }).then((fn) => {
+        unlistenCategories = fn;
+      });
+    }
+
+    return () => {
+      unlistenSettings?.();
+      unlistenEngine?.();
+      unlistenToolbar?.();
+      unlistenSpeedUnit?.();
+      unlistenCategories?.();
+    };
+  }, [isTauri]);
+
+  // Listen to Rust download progress events in BOTH main and details windows
+  useEffect(() => {
+    if (!isTauri || (!isMainWindow && windowLabel !== "details")) return;
+    let unlisten: (() => void) | undefined;
+    void listen<DownloadProgressEvent>("download://progress", (event) => {
+      const p = event.payload;
+      const pre = prefetchMapRef.current[p.taskId];
+      if (pre) {
+        const nextDownloaded =
+          p.downloadedBytes > 0 ? p.downloadedBytes : pre.task.downloadedBytes;
+        const nextTotal =
+          p.totalBytes > 0 ? p.totalBytes : pre.task.totalBytes;
+        pre.task = {
+          ...pre.task,
+          downloadedBytes: nextDownloaded,
+          totalBytes: nextTotal,
+          speedBps: p.speedBps,
+          status: p.status,
+          savePath: p.savePath || pre.task.savePath,
+          threads:
+            p.segmentProgress.length > 0
+              ? p.segmentProgress.length
+              : pre.task.threads,
+          segmentProgress:
+            p.segmentProgress.length > 0
+              ? p.segmentProgress
+              : pre.task.segmentProgress,
+          error: p.error,
+        };
+        if (p.status === "downloading") {
+          const now = Date.now();
+          const lastAt = lastSpeedSampleAtRef.current[p.taskId] ?? 0;
+          if (now - lastAt >= 1000 || pre.speedHistory.length === 0) {
+            lastSpeedSampleAtRef.current[p.taskId] = now;
+            pre.speedHistory = [...pre.speedHistory, p.speedBps].slice(-60);
+          }
+        }
+        const pct =
+          nextTotal > 0
+            ? Math.min(100, Math.round((nextDownloaded / nextTotal) * 100))
+            : p.status === "completed"
+              ? 100
+              : 0;
+        void emit("confirm://prefetch-progress", {
+          taskId: p.taskId,
+          pct,
+          totalBytes: nextTotal,
+        });
+        return;
+      }
+      // Detect completion synchronously via tasksRef (React 19 batches setTasks updaters asynchronously)
+      let newlyCompleted: CompletedDownloadNotice | null = null;
+      if (
+        isMainWindow &&
+        p.status === "completed" &&
+        !completedNotifiedIdsRef.current.has(p.taskId)
+      ) {
+        const prevTask = tasksRef.current.find((t) => t.id === p.taskId);
+        if (prevTask && prevTask.status !== "completed") {
+          completedNotifiedIdsRef.current.add(p.taskId);
+          newlyCompleted = {
+            taskId: prevTask.id,
+            fileName: prevTask.fileName,
+            url: prevTask.url,
+            savePath: p.savePath || prevTask.savePath,
+            totalBytes:
+              (p.totalBytes > 0 ? p.totalBytes : prevTask.totalBytes) ||
+              (p.downloadedBytes > 0
+                ? p.downloadedBytes
+                : prevTask.downloadedBytes),
+          };
+        }
+      }
+
+      setTasks((prev) =>
+        prev.map((t) => {
+          if (t.id !== p.taskId) return t;
+          return {
+            ...t,
+            downloadedBytes:
+              p.downloadedBytes > 0 ? p.downloadedBytes : t.downloadedBytes,
+            totalBytes: p.totalBytes > 0 ? p.totalBytes : t.totalBytes,
+            speedBps: p.speedBps,
+            status: p.status,
+            savePath: p.savePath || t.savePath,
+            threads:
+              p.segmentProgress.length > 0
+                ? p.segmentProgress.length
+                : t.threads,
+            segmentProgress:
+              p.segmentProgress.length > 0
+                ? p.segmentProgress
+                : t.segmentProgress,
+            error: p.error,
+          };
+        }),
+      );
+
+      if (isMainWindow && newlyCompleted) {
+        const notice: CompletedDownloadNotice = newlyCompleted;
+        const hideDlg =
+          window.localStorage.getItem(HIDE_COMPLETE_DLG_KEY) === "true";
+        if (hideDlg) {
+          void downloadClient.closeSubwindow("details");
+        } else {
+          window.localStorage.setItem(
+            STORAGE_KEYS.completedNotice,
+            JSON.stringify(notice),
+          );
+          void emit("complete://notice", notice);
+          void downloadClient.openSubwindow({
+            label: "download-complete",
+            title: "Download complete",
+            width: 520,
+            height: 318,
+            minWidth: 460,
+            minHeight: 295,
+            resizable: false,
+          });
+        }
+      }
+      if (p.status === "downloading") {
+        const now = Date.now();
+        const lastAt = lastSpeedSampleAtRef.current[p.taskId] ?? 0;
+        if (now - lastAt >= 1000) {
+          lastSpeedSampleAtRef.current[p.taskId] = now;
+          setSpeedHistory((prev) => {
+            const existing = prev[p.taskId] ?? [];
+            return { ...prev, [p.taskId]: [...existing, p.speedBps].slice(-60) };
+          });
+        }
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, [isTauri, isMainWindow, windowLabel]);
+
+  // Sub-window event listeners for media-picker and details
+  useEffect(() => {
+    if (!isTauri || isMainWindow) return;
+    let u1: (() => void) | undefined;
+    let u2: (() => void) | undefined;
+    let u3: (() => void) | undefined;
+    let u4: (() => void) | undefined;
+
+    if (windowLabel === "media-picker") {
+      void listen<MediaIndexResult>("media://result", (e) => {
+        setMediaModalResult(e.payload);
+      }).then((fn) => {
+        u1 = fn;
+      });
+    }
+
+    if (windowLabel === "confirm-download") {
+      void listen<PendingConfirmDownload>("confirm://payload", (e) => {
+        setConfirmPayload(e.payload);
+      }).then((fn) => {
+        u1 = fn;
+      });
+    }
+
+    if (windowLabel === "download-complete") {
+      void listen<CompletedDownloadNotice>("complete://notice", (e) => {
+        setCompletedNotice(e.payload);
+      }).then((fn) => {
+        u1 = fn;
+      });
+    }
+
+    if (windowLabel === "details") {
+      void listen<string>("details://select", (e) => {
+        setDetailsTaskId(e.payload);
+      }).then((fn) => {
+        u2 = fn;
+      });
+      void listen<DownloadTask[]>("tasks://synced", (e) => {
+        setTasks(e.payload);
+      }).then((fn) => {
+        u3 = fn;
+      });
+      void listen<Record<string, number[]>>("speed://synced", (e) => {
+        setSpeedHistory(e.payload);
+      }).then((fn) => {
+        u4 = fn;
+      });
+    }
+    return () => {
+      u1?.();
+      u2?.();
+      u3?.();
+      u4?.();
+    };
+  }, [isTauri, isMainWindow, windowLabel]);
+
+  const openTransferWindowForTask = useCallback(
+    (id: string) => {
+      if (isTauri) {
+        window.localStorage.setItem(STORAGE_KEYS.detailsTaskId, id);
+        void emit("details://select", id);
+        void downloadClient.openSubwindow({
+          label: "details",
+          title: "Live Transfer",
+          width: 710,
+          height: 580,
+          minWidth: 560,
+          minHeight: 490,
+        });
+      } else {
+        setDetailsTaskId(id);
+      }
+    },
+    [isTauri],
+  );
+
+  const resolveAndPrepareCategoryDir = useCallback(
+    async (
+      categoryId: string,
+      explicitDir?: string,
+      notifyIfCreated = true,
+    ): Promise<string> => {
+      const base = (engineConfig.downloadDir || "").replace(/[\\/]+$/, "");
+      const cat = categories.find((c) => c.id === categoryId);
+      const fallbackFolderName =
+        cat?.label?.trim().replace(/[<>:"/\\|?*]+/g, "") ||
+        (categoryId === "videos"
+          ? "Videos"
+          : categoryId === "rhythm"
+            ? "Rhythm"
+            : categoryId === "pictures"
+              ? "Pictures"
+              : categoryId === "documents"
+                ? "Documents"
+                : categoryId === "archive"
+                  ? "Archive"
+                  : categoryId === "programs"
+                    ? "Programs"
+                    : "Other");
+      const defaultCatDir = engineConfig.organizeByCategory
+        ? `${base}\\${fallbackFolderName}`
+        : base;
+      const desiredDir =
+        explicitDir?.trim() || cat?.saveDir?.trim() || defaultCatDir;
+
+      try {
+        const prep = await downloadClient.prepareSaveFolder(
+          desiredDir,
+          defaultCatDir,
+        );
+        if (notifyIfCreated && !prep.existed) {
+          setFolderNotice({
+            id: Date.now(),
+            categoryId,
+            title: prep.usedFallback
+              ? "Folder not found — created default location"
+              : "Folder not found — created automatically",
+            detail: prep.usedFallback
+              ? `Could not access "${prep.originalMissing ?? desiredDir}". Saving to "${prep.resolvedDir}".`
+              : `Created "${prep.resolvedDir}" and started download.`,
+          });
+        }
+        return prep.resolvedDir;
+      } catch {
+        return defaultCatDir;
+      }
+    },
+    [categories, engineConfig.downloadDir, engineConfig.organizeByCategory],
+  );
+
+  const handleProbeAndAdd = useCallback(
+    async (
+      url: string,
+      threads: number,
+      customName?: string,
+      categoryOverride?: string,
+      customDir?: string,
+      autoOpenTransfer = true,
+    ) => {
+      const probe = await downloadClient.probeUrl(url);
+      const taskId = `dl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const fileName = cleanDownloadName(customName || probe.fileName);
+      const effectiveThreads = probe.supportsRanges
+        ? Math.max(4, Math.min(24, threads))
+        : 1;
+      const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+      const matchedCategory =
+        categoryOverride ||
+        categories.find((c) => c.extensions.includes(ext))?.id ||
+        inferCategoryFromMime(probe.mimeType) ||
+        probe.category;
+
+      const resolvedDir = await resolveAndPrepareCategoryDir(
+        matchedCategory,
+        customDir,
+        true,
+      );
+
+      const newTask: DownloadTask = {
+        id: taskId,
+        url: probe.url,
+        fileName,
+        category: matchedCategory,
+        mimeType: probe.mimeType,
+        totalBytes: probe.totalBytes,
+        downloadedBytes: 0,
+        speedBps: 0,
+        status: "downloading",
+        threads: effectiveThreads,
+        supportsRanges: probe.supportsRanges,
+        savePath: "",
+        segmentProgress: Array.from({ length: effectiveThreads }, () => 0),
+        addedAt: new Date().toLocaleTimeString(),
+      };
+
+      setTasks((prev) => [newTask, ...prev]);
+      setSelectedTaskIds([taskId]);
+      setSpeedHistory((prev) => ({ ...prev, [taskId]: [0] }));
+
+      const savePath = await downloadClient.startDownload({
+        taskId,
+        url: probe.url,
+        fileName,
+        downloadDir: resolvedDir,
+        threads: effectiveThreads,
+        organizeByCategory: false,
+        skipExistingFiles: engineConfig.skipExistingFiles,
+      });
+
+      setTasks((prev) =>
+        prev.map((t) => (t.id === taskId ? { ...t, savePath } : t)),
+      );
+      if (autoOpenTransfer) {
+        openTransferWindowForTask(taskId);
+      }
+    },
+    [categories, engineConfig, openTransferWindowForTask, resolveAndPrepareCategoryDir],
+  );
+
+  const handleQueueMediaEntries = useCallback(
+    async (entries: MediaEntry[], quality: string) => {
+      const isAudio = quality === "mp3" || quality === "m4a";
+      const ext = isAudio ? quality : "mp4";
+      const targetCategory = isAudio ? "rhythm" : "videos";
+      const resolvedDir = await resolveAndPrepareCategoryDir(
+        targetCategory,
+        undefined,
+        true,
+      );
+      const mediaThreads = Math.max(4, Math.min(24, engineConfig.threadsPerFile));
+      let firstTaskId: string | null = null;
+      for (const entry of entries) {
+        const taskId = `media_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        if (!firstTaskId) firstTaskId = taskId;
+        const cleanTitle = cleanDownloadName(entry.title, 90);
+        const newTask: DownloadTask = {
+          id: taskId,
+          url: entry.url,
+          fileName: `${cleanTitle}.${ext}`,
+          category: targetCategory,
+          mimeType: isAudio ? "audio/mpeg" : "video/mp4",
+          totalBytes: 0,
+          downloadedBytes: 0,
+          speedBps: 0,
+          status: "downloading",
+          threads: mediaThreads,
+          supportsRanges: true,
+          savePath: "",
+          segmentProgress: Array.from({ length: mediaThreads }, () => 0),
+          addedAt: new Date().toLocaleTimeString(),
+          mediaQuality: quality,
+        };
+        setTasks((prev) => [newTask, ...prev]);
+        setSelectedTaskIds([taskId]);
+        setSpeedHistory((prev) => ({ ...prev, [taskId]: [0] }));
+
+        const savePath = await downloadClient.startMediaDownload({
+          taskId,
+          url: entry.url,
+          title: cleanTitle,
+          quality,
+          downloadDir: resolvedDir,
+          organizeByCategory: false,
+          threads: mediaThreads,
+        });
+        setTasks((prev) =>
+          prev.map((t) => (t.id === taskId ? { ...t, savePath } : t)),
+        );
+      }
+      if (firstTaskId && entries.length === 1) {
+        openTransferWindowForTask(firstTaskId);
+      }
+    },
+    [engineConfig, openTransferWindowForTask, resolveAndPrepareCategoryDir],
+  );
+
+  const handleQueueBatchUrls = useCallback(
+    async (urls: string[]) => {
+      for (const u of urls) {
+        try {
+          await handleProbeAndAdd(u, engineConfig.threadsPerFile, undefined, undefined, undefined, false);
+        } catch {
+          // Continue remaining URLs
+        }
+      }
+    },
+    [handleProbeAndAdd, engineConfig.threadsPerFile],
+  );
+
+  const handlePauseTask = useCallback(async (id: string) => {
+    if (id.startsWith("media_")) {
+      await downloadClient.stopMediaDownload(id);
+    } else {
+      await downloadClient.pauseDownload(id);
+    }
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === id ? { ...t, status: "paused", speedBps: 0 } : t,
+      ),
+    );
+  }, []);
+
+  const handleResumeTask = useCallback(
+    async (id: string) => {
+      const target = tasks.find((t) => t.id === id);
+      if (!target) return;
+      const resolvedDir = await resolveAndPrepareCategoryDir(
+        target.category,
+        undefined,
+        true,
+      );
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === id ? { ...t, status: "downloading", error: undefined } : t,
+        ),
+      );
+      if (target.id.startsWith("media_")) {
+        const cleanTitle = cleanDownloadName(
+          target.fileName.replace(/\.[^.]+$/, ""),
+          90,
+        );
+        await downloadClient.startMediaDownload({
+          taskId: target.id,
+          url: target.url,
+          title: cleanTitle,
+          quality: target.mediaQuality || "best",
+          downloadDir: resolvedDir,
+          organizeByCategory: false,
+          threads: Math.max(6, engineConfig.threadsPerFile),
+        });
+        return;
+      }
+      await downloadClient.startDownload({
+        taskId: target.id,
+        url: target.url,
+        fileName: target.fileName,
+        downloadDir: resolvedDir,
+        threads: target.threads,
+        organizeByCategory: false,
+        skipExistingFiles: engineConfig.skipExistingFiles,
+      });
+    },
+    [tasks, engineConfig, resolveAndPrepareCategoryDir],
+  );
+
+  const handleRemoveTask = useCallback((id: string) => {
+    setDeleteConfirmIds([id]);
+  }, []);
+
+  const handlePauseTasks = useCallback(
+    async (ids: string[]) => {
+      for (const id of ids) {
+        await handlePauseTask(id);
+      }
+    },
+    [handlePauseTask],
+  );
+
+  const handleResumeTasks = useCallback(
+    async (ids: string[]) => {
+      for (const id of ids) {
+        await handleResumeTask(id);
+      }
+    },
+    [handleResumeTask],
+  );
+
+  const handleRemoveTasks = useCallback((ids: string[]) => {
+    if (ids.length > 0) {
+      setDeleteConfirmIds(ids);
+    }
+  }, []);
+
+  const executeConfirmedDelete = useCallback(
+    async (deleteFromDisk: boolean) => {
+      const idSet = new Set(deleteConfirmIds);
+      const targets = tasks.filter((t) => idSet.has(t.id));
+      const hadActive = targets.some((t) => t.status === "downloading");
+
+      for (const t of targets) {
+        if (t.status === "downloading") {
+          await handlePauseTask(t.id);
+        }
+      }
+
+      if (deleteFromDisk) {
+        if (hadActive) {
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        const paths = targets
+          .map((t) => t.savePath)
+          .filter((p): p is string => Boolean(p && p.trim()));
+        if (paths.length > 0) {
+          await downloadClient.deleteDownloadedFiles(paths);
+        }
+      }
+
+      setTasks((prev) => prev.filter((t) => !idSet.has(t.id)));
+      setSelectedTaskIds((prev) => prev.filter((x) => !idSet.has(x)));
+      setSpeedHistory((prev) => {
+        const next = { ...prev };
+        for (const id of idSet) delete next[id];
+        return next;
+      });
+      if (detailsTaskId && idSet.has(detailsTaskId)) {
+        setDetailsTaskId(null);
+        void downloadClient.closeSubwindow("details");
+      }
+      setDeleteConfirmIds([]);
+    },
+    [deleteConfirmIds, tasks, handlePauseTask, detailsTaskId],
+  );
+
+  const handleMoveTasksCategory = useCallback(
+    (ids: string[], categoryId: string) => {
+      const idSet = new Set(ids);
+      const completedToMove = tasks.filter(
+        (t) => idSet.has(t.id) && t.status === "completed" && Boolean(t.savePath),
+      );
+      setTasks((prev) =>
+        prev.map((t) => (idSet.has(t.id) ? { ...t, category: categoryId } : t)),
+      );
+      if (completedToMove.length > 0 && isTauri) {
+        void (async () => {
+          const targetDir = await resolveAndPrepareCategoryDir(
+            categoryId,
+            undefined,
+            true,
+          );
+          for (const task of completedToMove) {
+            try {
+              const movedPath = await downloadClient.moveDownloadedFile(
+                task.savePath,
+                targetDir,
+              );
+              if (movedPath && movedPath !== task.savePath) {
+                setTasks((prev) =>
+                  prev.map((t) =>
+                    t.id === task.id ? { ...t, savePath: movedPath } : t,
+                  ),
+                );
+              }
+            } catch {
+              // Keep task category updated even if source file was manually moved/deleted
+            }
+          }
+        })();
+      }
+    },
+    [tasks, isTauri, resolveAndPrepareCategoryDir],
+  );
+
+  const handleRedownloadTasks = useCallback(
+    async (ids: string[]) => {
+      const idSet = new Set(ids);
+      for (const id of ids) {
+        completedNotifiedIdsRef.current.delete(id);
+      }
+      setTasks((prev) =>
+        prev.map((t) =>
+          idSet.has(t.id)
+            ? {
+                ...t,
+                downloadedBytes: 0,
+                speedBps: 0,
+                status: "downloading",
+                segmentProgress: t.segmentProgress.map(() => 0),
+                error: undefined,
+              }
+            : t,
+        ),
+      );
+      setSpeedHistory((prev) => {
+        const next = { ...prev };
+        for (const id of ids) next[id] = [0];
+        return next;
+      });
+      for (const id of ids) {
+        await handleResumeTask(id);
+      }
+    },
+    [handleResumeTask],
+  );
+
+  const handleRenameTask = useCallback(
+    async (id: string, newName: string) => {
+      const target = tasks.find((t) => t.id === id);
+      if (!target) return;
+      const trimmed = newName.trim();
+      if (!trimmed) return;
+      let nextPath = target.savePath;
+      if (target.savePath) {
+        try {
+          nextPath = await downloadClient.renameDownloadedFile(
+            target.savePath,
+            trimmed,
+          );
+        } catch {
+          // Keep UI name updated even if file hasn't been created on disk yet
+        }
+      }
+      const nextBase = nextPath
+        ? nextPath.split(/[/\\]/).pop() || trimmed
+        : trimmed;
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === id ? { ...t, fileName: nextBase, savePath: nextPath } : t,
+        ),
+      );
+    },
+    [tasks],
+  );
+
+  const handleRefreshTaskUrl = useCallback((id: string, newUrl: string) => {
+    const clean = newUrl.trim();
+    if (!clean) return;
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === id ? { ...t, url: clean, error: undefined } : t,
+      ),
+    );
+  }, []);
+
+  const handleQueueState = useCallback(
+    async (ids: string[], action: "enqueue" | "dequeue") => {
+      const idSet = new Set(ids);
+      if (action === "dequeue") {
+        for (const t of tasks) {
+          if (idSet.has(t.id) && t.status === "downloading") {
+            await handlePauseTask(t.id);
+          }
+        }
+        setTasks((prev) =>
+          prev.map((t) =>
+            idSet.has(t.id) && (t.status === "queued" || t.status === "downloading")
+              ? { ...t, status: "paused", speedBps: 0 }
+              : t,
+          ),
+        );
+      } else {
+        setTasks((prev) =>
+          prev.map((t) =>
+            idSet.has(t.id) && t.status !== "completed"
+              ? { ...t, status: "queued", speedBps: 0 }
+              : t,
+          ),
+        );
+      }
+    },
+    [tasks, handlePauseTask],
+  );
+
+  // Unified smart URL handler: detects video/playlist pages vs direct files
+  const handleSmartUrlSubmit = useCallback(
+    async (url: string, categoryOverride?: string, customDir?: string) => {
+      let treatAsMedia = isKnownMediaSite(url);
+      if (!treatAsMedia) {
+        try {
+          const probe = await downloadClient.probeUrl(url);
+          if (probe.mimeType.toLowerCase().includes("text/html")) {
+            treatAsMedia = true;
+          }
+        } catch {
+          treatAsMedia = true;
+        }
+      }
+
+      if (treatAsMedia && isTauri) {
+        const res = await downloadClient.indexMediaUrl(url, false);
+        window.localStorage.setItem(
+          STORAGE_KEYS.pendingMedia,
+          JSON.stringify(res),
+        );
+        await emit("media://result", res);
+        await downloadClient.openSubwindow({
+          label: "media-picker",
+          title: "Download Video / Playlist",
+          width: res.entries.length > 1 ? 680 : 540,
+          height: res.entries.length > 1 ? 540 : 450,
+          minWidth: 460,
+          minHeight: 380,
+        });
+        return;
+      }
+
+      if (isTauri && !isMainWindow) {
+        await emit("action://start-direct", {
+          url,
+          categoryOverride,
+          customDir,
+        });
+        void downloadClient.closeSubwindow("add-url");
+      } else {
+        await handleProbeAndAdd(
+          url,
+          engineConfig.threadsPerFile,
+          undefined,
+          categoryOverride,
+          customDir,
+        );
+      }
+    },
+    [isTauri, isMainWindow, handleProbeAndAdd, engineConfig.threadsPerFile],
+  );
+
+  const cancelPrefetchTask = useCallback(async (prefetchId?: string) => {
+    if (!prefetchId) return;
+    const entry = prefetchMapRef.current[prefetchId];
+    if (!entry) return;
+    delete prefetchMapRef.current[prefetchId];
+    if (prefetchId.startsWith("media_")) {
+      await downloadClient.stopMediaDownload(prefetchId);
+    } else {
+      await downloadClient.pauseDownload(prefetchId);
+    }
+    const savePath = entry.task.savePath;
+    if (savePath) {
+      setTimeout(() => {
+        void downloadClient.deleteDownloadedFiles([savePath]).catch(() => {});
+      }, 220);
+    }
+  }, []);
+
+  const startSpeculativePrefetch = useCallback(
+    async (pending: PendingConfirmDownload): Promise<string | undefined> => {
+      if (!isTauri) return undefined;
+      const threads = Math.max(4, Math.min(24, engineConfig.threadsPerFile));
+      const isMedia = Boolean(pending.isMedia);
+      const isAudio = pending.quality === "mp3" || pending.quality === "m4a";
+      const taskId = isMedia
+        ? `media_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+        : `dl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+      const cleanName = cleanDownloadName(pending.fileName, 90);
+      const ext = cleanName.split(".").pop()?.toLowerCase() ?? "";
+      const category =
+        pending.category ||
+        (isAudio ? "rhythm" : isMedia ? "videos" : undefined) ||
+        categories.find((c) => c.extensions.includes(ext))?.id ||
+        "other";
+
+      let rememberedDir: string | undefined = categories
+        .find((c) => c.id === category)
+        ?.saveDir?.trim();
+      if (!rememberedDir) {
+        try {
+          const raw = window.localStorage.getItem("threadlink_cat_dirs_v1");
+          if (raw) {
+            const parsed = JSON.parse(raw) as Record<string, string>;
+            rememberedDir = parsed[category];
+          }
+        } catch {
+          // Ignore
+        }
+      }
+
+      const resolvedDir = await resolveAndPrepareCategoryDir(
+        category,
+        rememberedDir,
+        false,
+      );
+
+      const initialTask: DownloadTask = {
+        id: taskId,
+        url: pending.url,
+        fileName: cleanName,
+        category,
+        mimeType: isAudio
+          ? "audio/mpeg"
+          : isMedia
+            ? "video/mp4"
+            : "application/octet-stream",
+        totalBytes: pending.sizeBytes ?? 0,
+        downloadedBytes: 0,
+        speedBps: 0,
+        status: "downloading",
+        threads,
+        supportsRanges: true,
+        savePath: "",
+        segmentProgress: Array.from({ length: threads }, () => 0),
+        addedAt: new Date().toLocaleTimeString(),
+        mediaQuality: pending.quality,
+      };
+
+      prefetchMapRef.current[taskId] = {
+        task: initialTask,
+        speedHistory: [0],
+        initialDir: rememberedDir,
+      };
+
+      try {
+        let savePath = "";
+        if (isMedia) {
+          const stem = cleanDownloadName(cleanName.replace(/\.[^.]+$/, ""), 90);
+          savePath = await downloadClient.startMediaDownload({
+            taskId,
+            url: pending.url,
+            title: stem,
+            quality: pending.quality || "best",
+            downloadDir: resolvedDir,
+            organizeByCategory: false,
+            threads,
+          });
+        } else {
+          savePath = await downloadClient.startDownload({
+            taskId,
+            url: pending.url,
+            fileName: cleanName,
+            downloadDir: resolvedDir,
+            threads,
+            organizeByCategory: false,
+            skipExistingFiles: engineConfig.skipExistingFiles,
+          });
+        }
+        if (prefetchMapRef.current[taskId]) {
+          prefetchMapRef.current[taskId].task.savePath = savePath;
+        }
+        return taskId;
+      } catch {
+        delete prefetchMapRef.current[taskId];
+        return undefined;
+      }
+    },
+    [isTauri, engineConfig, categories, resolveAndPrepareCategoryDir],
+  );
+
+  const handleConfirmedDownload = useCallback(
+    async (payload: ConfirmedDownloadPayload) => {
+      const threads = Math.max(4, Math.min(24, engineConfig.threadsPerFile));
+      const cleanName = cleanDownloadName(payload.fileName);
+
+      if (!payload.startImmediately) {
+        if (payload.prefetchTaskId) {
+          await cancelPrefetchTask(payload.prefetchTaskId);
+        }
+        const isAudio =
+          payload.quality === "mp3" || payload.quality === "m4a";
+        const taskId = payload.isMedia
+          ? `media_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+          : `dl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const queuedTask: DownloadTask = {
+          id: taskId,
+          url: payload.url,
+          fileName: cleanName,
+          category: payload.category,
+          mimeType: isAudio
+            ? "audio/mpeg"
+            : payload.isMedia
+              ? "video/mp4"
+              : "application/octet-stream",
+          totalBytes: payload.sizeBytes ?? 0,
+          downloadedBytes: 0,
+          speedBps: 0,
+          status: "queued",
+          threads,
+          supportsRanges: true,
+          savePath: payload.customDir
+            ? `${payload.customDir}\\${cleanName}`
+            : "",
+          segmentProgress: Array.from({ length: threads }, () => 0),
+          addedAt: new Date().toLocaleTimeString(),
+          mediaQuality: payload.quality,
+        };
+        setTasks((prev) => [queuedTask, ...prev]);
+        setSelectedTaskIds([taskId]);
+        return;
+      }
+
+      // Fast-path: promote the already-running speculative background pre-download!
+      if (payload.prefetchTaskId && prefetchMapRef.current[payload.prefetchTaskId]) {
+        const pre = prefetchMapRef.current[payload.prefetchTaskId];
+        const sameName =
+          pre.task.fileName.toLowerCase() === cleanName.toLowerCase();
+        const sameDir = (pre.initialDir || "") === (payload.customDir || "");
+        const sameCat = pre.task.category === payload.category;
+
+        if (sameName && sameDir && sameCat) {
+          delete prefetchMapRef.current[payload.prefetchTaskId];
+          const promotedTask: DownloadTask = {
+            ...pre.task,
+            fileName: cleanName,
+            category: payload.category,
+          };
+          setTasks((prev) => {
+            const next = [promotedTask, ...prev];
+            try {
+              window.localStorage.setItem(STORAGE_KEYS.tasks, JSON.stringify(next));
+            } catch {
+              // Ignore
+            }
+            if (isTauri) void emit("tasks://synced", next);
+            return next;
+          });
+          setSpeedHistory((prev) => {
+            const next = { ...prev, [promotedTask.id]: pre.speedHistory };
+            try {
+              window.localStorage.setItem(
+                STORAGE_KEYS.speedHistory,
+                JSON.stringify(next),
+              );
+            } catch {
+              // Ignore
+            }
+            if (isTauri) void emit("speed://synced", next);
+            return next;
+          });
+          setSelectedTaskIds([promotedTask.id]);
+          if (promotedTask.status === "completed") {
+            const hideDlg =
+              window.localStorage.getItem(HIDE_COMPLETE_DLG_KEY) === "true";
+            void downloadClient.closeSubwindow("confirm-download");
+            if (!hideDlg) {
+              const notice: CompletedDownloadNotice = {
+                taskId: promotedTask.id,
+                fileName: promotedTask.fileName,
+                url: promotedTask.url,
+                savePath: promotedTask.savePath,
+                totalBytes:
+                  promotedTask.totalBytes || promotedTask.downloadedBytes,
+              };
+              window.localStorage.setItem(
+                STORAGE_KEYS.completedNotice,
+                JSON.stringify(notice),
+              );
+              void emit("complete://notice", notice);
+              void downloadClient.openSubwindow({
+                label: "download-complete",
+                title: "Download complete",
+                width: 520,
+                height: 318,
+                minWidth: 460,
+                minHeight: 295,
+                resizable: false,
+              });
+            }
+          } else {
+            openTransferWindowForTask(promotedTask.id);
+          }
+          return;
+        }
+
+        // User changed file name, category, or save folder: cancel pre-download and start cleanly
+        await cancelPrefetchTask(payload.prefetchTaskId);
+      }
+
+      if (payload.isMedia) {
+        const isAudio =
+          payload.quality === "mp3" || payload.quality === "m4a";
+        const ext = isAudio ? payload.quality || "mp3" : "mp4";
+        const stem = cleanDownloadName(cleanName.replace(/\.[^.]+$/, ""), 90);
+        const targetCategory = payload.category || (isAudio ? "rhythm" : "videos");
+        const resolvedDir = await resolveAndPrepareCategoryDir(
+          targetCategory,
+          payload.customDir,
+          true,
+        );
+        const taskId = `media_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const newTask: DownloadTask = {
+          id: taskId,
+          url: payload.url,
+          fileName: `${stem}.${ext}`,
+          category: targetCategory,
+          mimeType: isAudio ? "audio/mpeg" : "video/mp4",
+          totalBytes: payload.sizeBytes ?? 0,
+          downloadedBytes: 0,
+          speedBps: 0,
+          status: "downloading",
+          threads,
+          supportsRanges: true,
+          savePath: "",
+          segmentProgress: Array.from({ length: threads }, () => 0),
+          addedAt: new Date().toLocaleTimeString(),
+          mediaQuality: payload.quality || "best",
+        };
+        setTasks((prev) => [newTask, ...prev]);
+        setSelectedTaskIds([taskId]);
+        setSpeedHistory((prev) => ({ ...prev, [taskId]: [0] }));
+
+        const savePath = await downloadClient.startMediaDownload({
+          taskId,
+          url: payload.url,
+          title: stem,
+          quality: payload.quality || "best",
+          downloadDir: resolvedDir,
+          organizeByCategory: false,
+          threads,
+        });
+        setTasks((prev) =>
+          prev.map((t) => (t.id === taskId ? { ...t, savePath } : t)),
+        );
+        openTransferWindowForTask(taskId);
+        return;
+      }
+
+      await handleProbeAndAdd(
+        payload.url,
+        threads,
+        cleanName,
+        payload.category,
+        payload.customDir,
+        true,
+      );
+    },
+    [
+      isTauri,
+      engineConfig,
+      handleProbeAndAdd,
+      openTransferWindowForTask,
+      cancelPrefetchTask,
+      resolveAndPrepareCategoryDir,
+    ],
+  );
+
+  // Latest callbacks ref so Tauri listeners never leak duplicate subscriptions on re-render
+  const mainActionHandlersRef = useRef({
+    threadsPerFile: engineConfig.threadsPerFile,
+    handleSmartUrlSubmit,
+    handleProbeAndAdd,
+    handleQueueMediaEntries,
+    handleQueueBatchUrls,
+    handleConfirmedDownload,
+    startSpeculativePrefetch,
+    cancelPrefetchTask,
+    handlePauseTask,
+    handleResumeTask,
+    handleRemoveTask,
+  });
+  mainActionHandlersRef.current = {
+    threadsPerFile: engineConfig.threadsPerFile,
+    handleSmartUrlSubmit,
+    handleProbeAndAdd,
+    handleQueueMediaEntries,
+    handleQueueBatchUrls,
+    handleConfirmedDownload,
+    startSpeculativePrefetch,
+    cancelPrefetchTask,
+    handlePauseTask,
+    handleResumeTask,
+    handleRemoveTask,
+  };
+
+  // Main window listens to bridge + sub-window actions (registered once)
+  useEffect(() => {
+    if (!isTauri || !isMainWindow) return;
+    let disposed = false;
+    const unsubs: (() => void)[] = [];
+
+    const register = (p: Promise<() => void>) => {
+      void p.then((unsub) => {
+        if (disposed) {
+          unsub();
+        } else {
+          unsubs.push(unsub);
+        }
+      });
+    };
+
+    register(
+      listen<{
+        url?: string;
+        urls?: string[];
+        fileName?: string;
+        title?: string;
+        quality?: string;
+        sizeBytes?: number;
+        isMedia?: boolean;
+        referrer?: string;
+        mode?: string;
+      }>("bridge://queue", async (e) => {
+        const {
+          url,
+          urls,
+          fileName,
+          title,
+          quality,
+          sizeBytes,
+          isMedia,
+          referrer,
+          mode,
+        } = e.payload;
+        const h = mainActionHandlersRef.current;
+
+        if (url && mode === "confirm_download") {
+          const isAudio = quality === "mp3" || quality === "m4a";
+          const ext = isAudio ? quality : isMedia ? "mp4" : "";
+          const rawBase = fileName || title || url.split("/").pop()?.split("?")[0] || "download";
+          const resolvedName =
+            ext && !rawBase.toLowerCase().endsWith(`.${ext}`)
+              ? `${cleanDownloadName(rawBase.replace(/\.[^.]+$/, ""), 90)}.${ext}`
+              : cleanDownloadName(rawBase, 90);
+          const pending: PendingConfirmDownload = {
+            url,
+            fileName: resolvedName,
+            title: title ? cleanDownloadName(title, 90) : undefined,
+            quality,
+            sizeBytes,
+            isMedia: Boolean(isMedia || isKnownMediaSite(url)),
+            referrer,
+          };
+          // Open Download File Info immediately without blocking on prefetch setup
+          window.localStorage.setItem(
+            STORAGE_KEYS.pendingConfirm,
+            JSON.stringify(pending),
+          );
+          await emit("confirm://payload", pending);
+          await downloadClient.openSubwindow({
+            label: "confirm-download",
+            title: "Download File Info",
+            width: 580,
+            height: 368,
+            minWidth: 500,
+            minHeight: 340,
+            resizable: false,
+          });
+          void h
+            .startSpeculativePrefetch(pending)
+            .then((prefetchTaskId) => {
+              if (!prefetchTaskId) return;
+              const updated: PendingConfirmDownload = {
+                ...pending,
+                prefetchTaskId,
+              };
+              window.localStorage.setItem(
+                STORAGE_KEYS.pendingConfirm,
+                JSON.stringify(updated),
+              );
+              void emit("confirm://payload", updated);
+            })
+            .catch(() => {});
+          return;
+        }
+
+        if (url && (mode === "media_index" || isKnownMediaSite(url))) {
+          await h.handleSmartUrlSubmit(url);
+        } else if (url) {
+          const pending: PendingConfirmDownload = {
+            url,
+            fileName: cleanDownloadName(
+              fileName || url.split("/").pop()?.split("?")[0] || "download",
+              90,
+            ),
+            sizeBytes,
+            isMedia: false,
+            referrer,
+          };
+          const prefetchTaskId = await h.startSpeculativePrefetch(pending);
+          if (prefetchTaskId) pending.prefetchTaskId = prefetchTaskId;
+          window.localStorage.setItem(
+            STORAGE_KEYS.pendingConfirm,
+            JSON.stringify(pending),
+          );
+          await emit("confirm://payload", pending);
+          await downloadClient.openSubwindow({
+            label: "confirm-download",
+            title: "Download File Info",
+            width: 580,
+            height: 368,
+            minWidth: 500,
+            minHeight: 340,
+            resizable: false,
+          });
+        } else if (urls && urls.length > 0) {
+          await h.handleQueueBatchUrls(urls);
+        }
+      }),
+    );
+
+    register(
+      listen<ConfirmedDownloadPayload>("action://confirm-download", (e) => {
+        void mainActionHandlersRef.current.handleConfirmedDownload(e.payload);
+      }),
+    );
+
+    register(
+      listen<{ prefetchTaskId?: string }>("action://cancel-confirm", (e) => {
+        void mainActionHandlersRef.current.cancelPrefetchTask(
+          e.payload?.prefetchTaskId,
+        );
+      }),
+    );
+
+    register(
+      listen<{ taskId: string; newPath: string }>("action://task-moved", (e) => {
+        const { taskId, newPath } = e.payload;
+        setTasks((prev) =>
+          prev.map((t) => (t.id === taskId ? { ...t, savePath: newPath } : t)),
+        );
+      }),
+    );
+
+    register(
+      listen<{ url: string; categoryOverride?: string; customDir?: string }>(
+        "action://start-direct",
+        (e) => {
+          const h = mainActionHandlersRef.current;
+          void h.handleProbeAndAdd(
+            e.payload.url,
+            h.threadsPerFile,
+            undefined,
+            e.payload.categoryOverride,
+            e.payload.customDir,
+          );
+        },
+      ),
+    );
+
+    register(
+      listen<{ entries: MediaEntry[]; quality: string }>(
+        "action://queue-media",
+        (e) => {
+          void mainActionHandlersRef.current.handleQueueMediaEntries(
+            e.payload.entries,
+            e.payload.quality,
+          );
+        },
+      ),
+    );
+
+    register(
+      listen<{ urls: string[] }>("action://queue-batch", (e) => {
+        void mainActionHandlersRef.current.handleQueueBatchUrls(e.payload.urls);
+      }),
+    );
+
+    register(
+      listen<string>("action://pause-task", (e) => {
+        void mainActionHandlersRef.current.handlePauseTask(e.payload);
+      }),
+    );
+
+    register(
+      listen<string>("action://resume-task", (e) => {
+        void mainActionHandlersRef.current.handleResumeTask(e.payload);
+      }),
+    );
+
+    register(
+      listen<string>("action://remove-task", (e) => {
+        mainActionHandlersRef.current.handleRemoveTask(e.payload);
+      }),
+    );
+
+    return () => {
+      disposed = true;
+      unsubs.forEach((fn) => fn());
+    };
+  }, [isTauri, isMainWindow]);
+
+  // Global keyboard shortcuts (main window)
+  useEffect(() => {
+    if (!isMainWindow) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey && e.key === "ArrowLeft") {
+        e.preventDefault();
+        goBack();
+      } else if (e.altKey && e.key === "ArrowRight") {
+        e.preventDefault();
+        goForward();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        if (isTauri) {
+          void downloadClient.openSubwindow({
+            label: "add-url",
+            title: "Add New Download",
+            width: 560,
+            height: 265,
+            minWidth: 460,
+            minHeight: 230,
+          });
+        } else {
+          setAddUrlOpen(true);
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        setSidebarCollapsed((c) => {
+          const next = !c;
+          window.localStorage.setItem(
+            STORAGE_KEYS.sidebarCollapsed,
+            JSON.stringify(next),
+          );
+          return next;
+        });
+      } else if ((e.ctrlKey || e.metaKey) && e.key === ",") {
+        e.preventDefault();
+        navigateTo("settings");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isMainWindow, isTauri, goBack, goForward, navigateTo]);
+
+  const handleUpdateSettings = async (next: AppSettings) => {
+    setSettings(next);
+    window.localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(next));
+    await downloadClient.saveSettings(next);
+    if (isTauri) {
+      await emit("settings://updated", next);
+    }
+  };
+
+  const handleUpdateEngineConfig = (next: DownloadEngineConfig) => {
+    setEngineConfig(next);
+    void downloadClient.saveEngineConfig(next);
+    if (isTauri) {
+      void emit("engine://updated", next);
+    }
+  };
+
+  const handleUpdateToolbarPrefs = (next: ToolbarPrefs) => {
+    setToolbarPrefs(next);
+    try {
+      window.localStorage.setItem(TOOLBAR_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore
+    }
+    if (isTauri) {
+      void emit("toolbar://updated", next);
+    }
+  };
+
+  const handleBrowseDownloadDir = async () => {
+    const folder = await downloadClient.browseFolder("Select Download Folder");
+    if (folder) {
+      handleUpdateEngineConfig({ ...engineConfig, downloadDir: folder });
+    }
+  };
+
+  const handleOpenAddUrl = () => {
+    if (isTauri) {
+      void downloadClient.openSubwindow({
+        label: "add-url",
+        title: "Add New Download",
+        width: 520,
+        height: 238,
+        minWidth: 460,
+        minHeight: 225,
+        resizable: false,
+      });
+    } else {
+      setAddUrlOpen(true);
+    }
+  };
+
+  const handleOpenDetails = (id: string) => {
+    if (isTauri) {
+      window.localStorage.setItem(STORAGE_KEYS.detailsTaskId, id);
+      void emit("details://select", id);
+      void emit("speed://synced", speedHistory);
+      void downloadClient.openSubwindow({
+        label: "details",
+        title: "Live Transfer",
+        width: 710,
+        height: 580,
+        minWidth: 560,
+        minHeight: 490,
+      });
+    } else {
+      setDetailsTaskId(id);
+    }
+  };
+
+  const handlePauseAll = () => {
+    for (const t of tasks) {
+      if (t.status === "downloading") void handlePauseTask(t.id);
+    }
+  };
+
+  const handleResumeAll = () => {
+    for (const t of tasks) {
+      if (t.status === "paused" || t.status === "queued") {
+        void handleResumeTask(t.id);
+      }
+    }
+  };
+
+  const handleClearCompleted = () => {
+    setTasks((prev) => prev.filter((t) => t.status !== "completed"));
+  };
+
+  const activeTasks = useMemo(
+    () => tasks.filter((t) => t.status === "downloading"),
+    [tasks],
+  );
+  const pausedOrQueuedCount = useMemo(
+    () =>
+      tasks.filter((t) => t.status === "paused" || t.status === "queued")
+        .length,
+    [tasks],
+  );
+  const completedCount = useMemo(
+    () => tasks.filter((t) => t.status === "completed").length,
+    [tasks],
+  );
+
+  const countForNav = (id: MainNavView): number | null => {
+    if (id === "all") return tasks.length;
+    return null;
+  };
+
+  const statusNavItems = NAV_ITEMS.filter((i) => i.id === "all");
+
+  const detailsTask = useMemo(
+    () => tasks.find((t) => t.id === detailsTaskId) ?? null,
+    [tasks, detailsTaskId],
+  );
+  const selectedTask = useMemo(
+    () =>
+      tasks.find((t) => t.id === selectedTaskIds[0]) ?? null,
+    [tasks, selectedTaskIds],
+  );
+
+  const handleSaveCategory = (cat: CategoryDef) => {
+    const base = (engineConfig.downloadDir || "").replace(/[\\/]+$/, "");
+    const defaultDir = `${base}\\${cat.label.trim().replace(/[<>:"/\\|?*]+/g, "") || "Category"}`;
+    const targetDir = cat.saveDir?.trim() || defaultDir;
+    const savedCat: CategoryDef = { ...cat, saveDir: targetDir };
+
+    setCategories((prev) => {
+      const idx = prev.findIndex((c) => c.id === savedCat.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = savedCat;
+        return next;
+      }
+      return [...prev, savedCat];
+    });
+
+    // Immediately create the folder on disk when user clicks Create / OK
+    void (async () => {
+      try {
+        const prep = await downloadClient.prepareSaveFolder(targetDir, defaultDir);
+        if (prep.usedFallback) {
+          setCategories((prev) =>
+            prev.map((c) =>
+              c.id === savedCat.id ? { ...c, saveDir: prep.resolvedDir } : c,
+            ),
+          );
+          setFolderNotice({
+            id: Date.now(),
+            categoryId: savedCat.id,
+            title: "Folder unavailable — created default location",
+            detail: `Could not create "${targetDir}". Created "${prep.resolvedDir}" instead.`,
+          });
+        }
+      } catch {
+        // Ignore
+      }
+    })();
+  };
+
+  const handleDeleteCategory = (id: string) => {
+    setCategories((prev) => prev.filter((c) => c.id !== id));
+    if (categoryFilter === id) setCategoryFilter("all");
+  };
+
+  const handleMoveCategory = (id: string, delta: -1 | 1) => {
+    setCategories((prev) => {
+      const idx = prev.findIndex((c) => c.id === id);
+      if (idx < 0) return prev;
+      const targetIdx = idx + delta;
+      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, moved);
+      return next;
+    });
+  };
+
+  const handleReorderCategory = (
+    dragId: string,
+    overId: string,
+    position: "before" | "after",
+  ) => {
+    if (dragId === overId) return;
+    setCategories((prev) => {
+      const fromIdx = prev.findIndex((c) => c.id === dragId);
+      if (fromIdx < 0) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      const targetIdx = next.findIndex((c) => c.id === overId);
+      if (targetIdx < 0) return prev;
+      const insertAt = position === "after" ? targetIdx + 1 : targetIdx;
+      next.splice(insertAt, 0, moved);
+      return next;
+    });
+  };
+
+  const handleCategoryMouseDown = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    catId: string,
+  ) => {
+    if (e.button !== 0) return;
+    const startY = e.clientY;
+    let dragging = false;
+    let latestOverId: string | null = null;
+    let latestPos: "before" | "after" = "before";
+    catDragMovedRef.current = false;
+
+    const onMove = (ev: MouseEvent) => {
+      if (!dragging && Math.abs(ev.clientY - startY) < 5) return;
+      if (!dragging) {
+        dragging = true;
+        catDragMovedRef.current = true;
+        setCategoryMenu(null);
+      }
+
+      const items = Array.from(
+        document.querySelectorAll<HTMLElement>("[data-cat-id]"),
+      );
+      let foundId: string | null = null;
+      let foundPos: "before" | "after" = "before";
+
+      for (const el of items) {
+        const rect = el.getBoundingClientRect();
+        if (ev.clientY >= rect.top && ev.clientY <= rect.bottom) {
+          foundId = el.dataset.catId ?? null;
+          foundPos = ev.clientY < rect.top + rect.height / 2 ? "before" : "after";
+          break;
+        }
+      }
+      if (!foundId && items.length > 0) {
+        const firstRect = items[0].getBoundingClientRect();
+        const lastRect = items[items.length - 1].getBoundingClientRect();
+        if (ev.clientY < firstRect.top) {
+          foundId = items[0].dataset.catId ?? null;
+          foundPos = "before";
+        } else if (ev.clientY > lastRect.bottom) {
+          foundId = items[items.length - 1].dataset.catId ?? null;
+          foundPos = "after";
+        }
+      }
+
+      latestOverId = foundId;
+      latestPos = foundPos;
+      setDragCatState({
+        dragId: catId,
+        overId: foundId,
+        position: foundPos,
+      });
+    };
+
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      if (dragging && latestOverId && latestOverId !== catId) {
+        handleReorderCategory(catId, latestOverId, latestPos);
+      }
+      setDragCatState(null);
+      if (dragging) {
+        window.setTimeout(() => {
+          catDragMovedRef.current = false;
+        }, 0);
+      }
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const handleAutoCategorizeDownloads = () => {
+    const plan: { task: DownloadTask; matchedCat: string }[] = [];
+    for (const t of tasks) {
+      const ext = t.fileName.split(".").pop()?.toLowerCase() ?? "";
+      const matchedCat =
+        categories.find((c) => c.extensions.includes(ext))?.id ??
+        inferCategoryFromMime(t.mimeType) ??
+        "other";
+      plan.push({ task: t, matchedCat });
+    }
+
+    const catByTaskId = new Map(plan.map((p) => [p.task.id, p.matchedCat]));
+    setTasks((prev) =>
+      prev.map((t) => ({
+        ...t,
+        category: catByTaskId.get(t.id) ?? t.category,
+      })),
+    );
+
+    if (!isTauri) return;
+    void (async () => {
+      const resolvedDirCache = new Map<string, string>();
+      for (const { task, matchedCat } of plan) {
+        if (task.status !== "completed" || !task.savePath) continue;
+        let targetDir = resolvedDirCache.get(matchedCat);
+        if (!targetDir) {
+          targetDir = await resolveAndPrepareCategoryDir(
+            matchedCat,
+            undefined,
+            false,
+          );
+          resolvedDirCache.set(matchedCat, targetDir);
+        }
+        try {
+          const movedPath = await downloadClient.moveDownloadedFile(
+            task.savePath,
+            targetDir,
+          );
+          if (movedPath && movedPath !== task.savePath) {
+            setTasks((prev) =>
+              prev.map((t) =>
+                t.id === task.id ? { ...t, savePath: movedPath } : t,
+              ),
+            );
+          }
+        } catch {
+          // Ignore if source file is missing or locked
+        }
+      }
+    })();
+  };
+
+  const handleRestoreDefaultCategories = () => {
+    setCategories(DEFAULT_CATEGORIES);
+    setCategoryFilter("all");
+  };
+
+  // --- Standalone Native Sub-Windows ---
+  if (windowLabel === "options") {
+    return (
+      <SubWindowShell title="Thread Link Options" icon={<SettingsIcon />} padding={0}>
+        <SettingsView
+          settings={settings}
+          engineConfig={engineConfig}
+          onUpdateSettings={handleUpdateSettings}
+          onUpdateEngineConfig={handleUpdateEngineConfig}
+          onBrowseDownloadDir={() => void handleBrowseDownloadDir()}
+        />
+      </SubWindowShell>
+    );
+  }
+
+  if (windowLabel === "add-url") {
+    return (
+      <SubWindowShell title="Add New Download" icon={<DownloadIcon />} padding={16}>
+        <AddUrlForm
+          downloadDir={engineConfig.downloadDir}
+          categories={categories}
+          onCancel={() => void getCurrentWindow().close()}
+          onSubmitUrl={handleSmartUrlSubmit}
+        />
+      </SubWindowShell>
+    );
+  }
+
+  if (windowLabel === "media-picker") {
+    return (
+      <SubWindowShell
+        title="Download Video / Playlist"
+        icon={<VideoFileIcon />}
+        padding={14}
+      >
+        {mediaModalResult ? (
+          <MediaDownloadPanel
+            result={mediaModalResult}
+            loading={mediaSwitching}
+            onClose={() => void getCurrentWindow().close()}
+            onSwitchScope={async (singleOnly) => {
+              setMediaSwitching(true);
+              try {
+                const next = await downloadClient.indexMediaUrl(
+                  mediaModalResult.sourceUrl,
+                  singleOnly,
+                );
+                window.localStorage.setItem(
+                  STORAGE_KEYS.pendingMedia,
+                  JSON.stringify(next),
+                );
+                setMediaModalResult(next);
+              } finally {
+                setMediaSwitching(false);
+              }
+            }}
+            onDownload={async (entries, quality) => {
+              await emit("action://queue-media", { entries, quality });
+              void downloadClient.closeSubwindow("media-picker");
+              void downloadClient.closeSubwindow("add-url");
+            }}
+          />
+        ) : (
+          <div style={{ padding: 20, color: "var(--on-surface-variant)" }}>
+            Loading media details...
+          </div>
+        )}
+      </SubWindowShell>
+    );
+  }
+
+  if (windowLabel === "confirm-download") {
+    return (
+      <SubWindowShell
+        title="Download File Info"
+        icon={<DownloadIcon />}
+        padding={16}
+        onBeforeClose={() => {
+          if (confirmPayload?.prefetchTaskId) {
+            void emit("action://cancel-confirm", {
+              prefetchTaskId: confirmPayload.prefetchTaskId,
+            });
+          }
+        }}
+      >
+        {confirmPayload ? (
+          <ConfirmDownloadView
+            pending={confirmPayload}
+            downloadDir={engineConfig.downloadDir}
+            categories={categories}
+            onCancel={() => {
+              void emit("action://cancel-confirm", {
+                prefetchTaskId: confirmPayload.prefetchTaskId,
+              });
+              void downloadClient.closeSubwindow("confirm-download");
+            }}
+            onConfirm={async (payload) => {
+              await emit("action://confirm-download", payload);
+              // When starting immediately, Rust closes confirm-download right AFTER Live Transfer is revealed
+              // so Windows never switches focus back to the background main window over Chrome.
+              if (!payload.startImmediately) {
+                void downloadClient.closeSubwindow("confirm-download");
+              }
+            }}
+          />
+        ) : (
+          <div style={{ padding: 20, color: "var(--on-surface-variant)" }}>
+            Loading download info...
+          </div>
+        )}
+      </SubWindowShell>
+    );
+  }
+
+  if (windowLabel === "download-complete") {
+    return (
+      <SubWindowShell
+        title="Download complete"
+        icon={<DownloadIcon />}
+        padding={16}
+      >
+        {completedNotice ? (
+          <DownloadCompleteView
+            notice={completedNotice}
+            onClose={() => void downloadClient.closeSubwindow("download-complete")}
+            onMovedPath={async (taskId, newPath) => {
+              await emit("action://task-moved", { taskId, newPath });
+            }}
+          />
+        ) : (
+          <div style={{ padding: 20, color: "var(--on-surface-variant)" }}>
+            Loading completed download...
+          </div>
+        )}
+      </SubWindowShell>
+    );
+  }
+
+  if (windowLabel === "batch") {
+    return (
+      <SubWindowShell title="Batch Grabber" icon={<PasteIcon />} padding={14}>
+        <BatchGrabberView
+          onQueueUrls={async (urls) => {
+            await emit("action://queue-batch", { urls });
+            void getCurrentWindow().close();
+          }}
+        />
+      </SubWindowShell>
+    );
+  }
+
+  if (windowLabel === "devices") {
+    return (
+      <SubWindowShell
+        title="Browser Extensions"
+        icon={<ExternalLinkIcon />}
+        padding={14}
+      >
+        <DevicesView engineConfig={engineConfig} />
+      </SubWindowShell>
+    );
+  }
+
+  if (windowLabel === "plugins") {
+    return (
+      <SubWindowShell
+        title="Plugins"
+        icon={<PuzzlePieceRegular />}
+        padding={0}
+      >
+        <PluginsView />
+      </SubWindowShell>
+    );
+  }
+
+  if (windowLabel === "customize-toolbar") {
+    return (
+      <SubWindowShell
+        title="Customize Toolbar"
+        icon={<SettingsIcon />}
+        padding={14}
+      >
+        <CustomizeToolbarView
+          prefs={toolbarPrefs}
+          onChange={handleUpdateToolbarPrefs}
+          onClose={() => void getCurrentWindow().close()}
+        />
+      </SubWindowShell>
+    );
+  }
+
+  if (windowLabel === "details") {
+    return (
+      <SubWindowShell
+        title={APP_CONFIG.brandName}
+        icon={<BrandLogo size={20} />}
+        padding={14}
+      >
+        {detailsTask ? (
+          <DownloadDetailsPanel
+            task={detailsTask}
+            speedHistory={speedHistory[detailsTask.id] ?? []}
+            onClose={() => void getCurrentWindow().close()}
+            onMinimizeToManager={() =>
+              void downloadClient.minimizeToManager("details")
+            }
+            onPause={async (id) => {
+              await emit("action://pause-task", id);
+            }}
+            onResume={async (id) => {
+              await emit("action://resume-task", id);
+            }}
+            onRemove={(id) => {
+              void emit("action://remove-task", id);
+            }}
+            onOpenFolder={(p) => downloadClient.openFolderPath(p)}
+            onOpenFile={(p) => downloadClient.openFilePath(p)}
+          />
+        ) : (
+          <div style={{ padding: 20, color: "var(--on-surface-variant)" }}>
+            Download task not found.
+          </div>
+        )}
+      </SubWindowShell>
+    );
+  }
+
+  const isTableView =
+    activeNav === "all" ||
+    activeNav === "active" ||
+    activeNav === "queued" ||
+    activeNav === "completed";
+
+  const handleStartSidebarResize = (e: React.MouseEvent) => {
+    if (sidebarCollapsed) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = sidebarWidth;
+    setResizingSidebar(true);
+
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.max(150, Math.min(320, startW + (ev.clientX - startX)));
+      setSidebarWidth(next);
+      try {
+        window.localStorage.setItem(STORAGE_KEYS.sidebarWidth, JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+    };
+    const onUp = () => {
+      setResizingSidebar(false);
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  return (
+    <div className="app-shell">
+      <TitleBar
+        alwaysOnTop={settings.alwaysOnTop}
+        onToggleAlwaysOnTop={() =>
+          void handleUpdateSettings({
+            ...settings,
+            alwaysOnTop: !settings.alwaysOnTop,
+          })
+        }
+        canGoBack={navIndex > 0}
+        canGoForward={navIndex < navHistory.length - 1}
+        onBack={goBack}
+        onForward={goForward}
+      />
+
+      <CommandRibbon
+        activeNav={activeNav}
+        selectedTask={selectedTask}
+        activeCount={activeTasks.length}
+        pausedOrQueuedCount={pausedOrQueuedCount}
+        completedCount={completedCount}
+        resolvedDark={resolvedDark}
+        engineConfig={engineConfig}
+        toolbarPrefs={toolbarPrefs}
+        onUpdateToolbarPrefs={handleUpdateToolbarPrefs}
+        onOpenCustomizeToolbar={() => {
+          if (isTauri) {
+            void downloadClient.openSubwindow({
+              label: "customize-toolbar",
+              title: "Customize Toolbar",
+              width: 480,
+              height: 600,
+              minWidth: 430,
+              minHeight: 540,
+            });
+          }
+        }}
+        onOpenAddUrl={handleOpenAddUrl}
+        onOpenOptions={() => {
+          if (isTauri) {
+            void downloadClient.openOptionsWindow();
+          } else {
+            setOptionsModalOpen(true);
+          }
+        }}
+        onNavigate={navigateTo}
+        onResumeSelected={() => {
+          if (selectedTaskIds.length > 0) void handleResumeTasks(selectedTaskIds);
+        }}
+        onPauseSelected={() => {
+          if (selectedTaskIds.length > 0) void handlePauseTasks(selectedTaskIds);
+        }}
+        onDeleteSelected={() => {
+          if (selectedTaskIds.length > 0) handleRemoveTasks(selectedTaskIds);
+        }}
+        onPauseAll={handlePauseAll}
+        onResumeAll={handleResumeAll}
+        onClearCompleted={handleClearCompleted}
+        onOpenSelectedFolder={() => {
+          if (selectedTask?.savePath) {
+            void downloadClient.openFolderPath(selectedTask.savePath);
+          }
+        }}
+        onToggleSidebar={() => {
+          const next = !sidebarCollapsed;
+          setSidebarCollapsed(next);
+          window.localStorage.setItem(
+            STORAGE_KEYS.sidebarCollapsed,
+            JSON.stringify(next),
+          );
+        }}
+        onToggleTheme={() =>
+          void handleUpdateSettings({
+            ...settings,
+            theme: resolvedDark ? "light" : "dark",
+          })
+        }
+        onUpdateEngineConfig={handleUpdateEngineConfig}
+        onBrowseDownloadDir={() => void handleBrowseDownloadDir()}
+      />
+
+      <div className="shell-body">
+        <aside
+          className={`shell-sidebar ${sidebarCollapsed ? "is-collapsed" : ""} ${
+            resizingSidebar ? "is-resizing" : ""
+          }`}
+          style={!sidebarCollapsed ? { width: sidebarWidth } : undefined}
+        >
+          <div className="sidebar-nav-group">
+            {statusNavItems.map((item) => {
+              const badge = countForNav(item.id);
+              const isActive =
+                activeNav === item.id && categoryFilter === "all";
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`sidebar-nav-btn ${isActive ? "is-active" : ""}`}
+                  title={item.label}
+                  onClick={() => {
+                    setCategoryFilter("all");
+                    navigateTo(item.id);
+                  }}
+                >
+                  <span className="nav-indicator" aria-hidden="true" />
+                  <span className="nav-icon">{renderNavIcon(item.icon)}</span>
+                  {!sidebarCollapsed && (
+                    <>
+                      <span className="sidebar-label">{item.label}</span>
+                      {badge !== null && (
+                        <span
+                          className={`sidebar-count-pill ${badge === 0 ? "is-zero" : ""}`}
+                        >
+                          {badge}
+                        </span>
+                      )}
+                    </>
+                  )}
+                </button>
+              );
+            })}
+
+            {!sidebarCollapsed && (
+              <div className="sidebar-section-header">Categories</div>
+            )}
+            {categories.map((cat) => {
+              const isActive = isTableView && categoryFilter === cat.id;
+              const catCount = tasks.filter((t) => t.category === cat.id).length;
+              const isDragging = dragCatState?.dragId === cat.id;
+              const isDropBefore =
+                dragCatState !== null &&
+                dragCatState.dragId !== cat.id &&
+                dragCatState.overId === cat.id &&
+                dragCatState.position === "before";
+              const isDropAfter =
+                dragCatState !== null &&
+                dragCatState.dragId !== cat.id &&
+                dragCatState.overId === cat.id &&
+                dragCatState.position === "after";
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  data-cat-id={cat.id}
+                  className={`sidebar-nav-btn sidebar-cat-btn ${isActive ? "is-active" : ""} ${
+                    isDragging ? "is-cat-dragging" : ""
+                  } ${isDropBefore ? "is-drop-before" : ""} ${
+                    isDropAfter ? "is-drop-after" : ""
+                  }`}
+                  title={`${cat.label} (${catCount}) — Drag to reorder · Right-click for options`}
+                  onMouseDown={(e) => handleCategoryMouseDown(e, cat.id)}
+                  onClick={() => {
+                    if (catDragMovedRef.current) return;
+                    setCategoryFilter(cat.id);
+                    if (!isTableView) navigateTo("all");
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setCategoryMenu({ cat, x: e.clientX, y: e.clientY });
+                  }}
+                >
+                  <span className="nav-indicator" aria-hidden="true" />
+                  <span className="nav-icon">
+                    {renderCategoryIconById(cat.icon)}
+                  </span>
+                  {!sidebarCollapsed && (
+                    <>
+                      <span className="sidebar-label">{cat.label}</span>
+                      {catCount > 0 && (
+                        <span className="sidebar-count-pill">{catCount}</span>
+                      )}
+                    </>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="sidebar-bottom-group">
+            <button
+              type="button"
+              className={`sidebar-nav-btn ${activeNav === "plugins" ? "is-active" : ""}`}
+              title="Plugins"
+              onClick={() => {
+                setCategoryFilter("all");
+                navigateTo("plugins");
+              }}
+            >
+              <span className="nav-indicator" aria-hidden="true" />
+              <span className="nav-icon">
+                <PuzzlePieceRegular />
+              </span>
+              {!sidebarCollapsed && (
+                <span className="sidebar-label">Plugins</span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className="sidebar-nav-btn"
+              title="Toggle Sidebar (Ctrl+B)"
+              onClick={() => {
+                const next = !sidebarCollapsed;
+                setSidebarCollapsed(next);
+                window.localStorage.setItem(
+                  STORAGE_KEYS.sidebarCollapsed,
+                  JSON.stringify(next),
+                );
+              }}
+            >
+              <span className="nav-indicator" aria-hidden="true" />
+              <span className="nav-icon">
+                {sidebarCollapsed ? (
+                  <PanelLeftExpandRegular />
+                ) : (
+                  <PanelLeftContractRegular />
+                )}
+              </span>
+              {!sidebarCollapsed && (
+                <span className="sidebar-label">Collapse</span>
+              )}
+            </button>
+          </div>
+          {!sidebarCollapsed && (
+            <div
+              className={`sidebar-resizer ${resizingSidebar ? "is-dragging" : ""}`}
+              onMouseDown={handleStartSidebarResize}
+              title="Drag to resize sidebar"
+            />
+          )}
+        </aside>
+
+        <main className="shell-main">
+          {isTableView && (
+            <DownloadsView
+              mode={
+                activeNav as Extract<
+                  MainNavView,
+                  "all" | "active" | "queued" | "completed"
+                >
+              }
+              categoryFilter={categoryFilter}
+              categories={categories}
+              tasks={tasks}
+              speedHistory={speedHistory}
+              selectedTaskIds={selectedTaskIds}
+              onSelectTaskIds={setSelectedTaskIds}
+              onOpenDetails={handleOpenDetails}
+              onPauseTasks={handlePauseTasks}
+              onResumeTasks={handleResumeTasks}
+              onRedownloadTasks={handleRedownloadTasks}
+              onRenameTask={handleRenameTask}
+              onRefreshTaskUrl={handleRefreshTaskUrl}
+              onQueueState={handleQueueState}
+              onRemoveTasks={handleRemoveTasks}
+              onMoveTasksCategory={handleMoveTasksCategory}
+              onOpenFolder={(p) => downloadClient.openFolderPath(p)}
+              onOpenFile={(p) => downloadClient.openFilePath(p)}
+              onOpenWith={(p) => downloadClient.openWithDialog(p)}
+              onClearCompleted={handleClearCompleted}
+              onOpenAddUrl={handleOpenAddUrl}
+              onOpenBatch={() => navigateTo("batch")}
+              onResumeAll={handleResumeAll}
+              onPauseAll={handlePauseAll}
+              onOpenOptions={() => {
+                if (isTauri) {
+                  void downloadClient.openOptionsWindow();
+                } else {
+                  setOptionsModalOpen(true);
+                }
+              }}
+            />
+          )}
+
+          {activeNav === "batch" && (
+            <BatchGrabberView onQueueUrls={handleQueueBatchUrls} />
+          )}
+
+          {activeNav === "devices" && (
+            <DevicesView engineConfig={engineConfig} />
+          )}
+
+          {activeNav === "plugins" && <PluginsView />}
+
+          {activeNav === "settings" && (
+            <SettingsView
+              settings={settings}
+              engineConfig={engineConfig}
+              onUpdateSettings={handleUpdateSettings}
+              onUpdateEngineConfig={handleUpdateEngineConfig}
+              onBrowseDownloadDir={() => void handleBrowseDownloadDir()}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Browser-preview fallback modals */}
+      <AddUrlModal
+        open={addUrlOpen}
+        downloadDir={engineConfig.downloadDir}
+        categories={categories}
+        onClose={() => setAddUrlOpen(false)}
+        onSubmitUrl={handleSmartUrlSubmit}
+      />
+
+      <MediaDownloadModal
+        open={!isTauri && mediaModalResult !== null}
+        result={mediaModalResult}
+        loading={mediaSwitching}
+        onClose={() => setMediaModalResult(null)}
+        onSwitchScope={async (singleOnly) => {
+          if (!mediaModalResult) return;
+          setMediaSwitching(true);
+          try {
+            setMediaModalResult(
+              await downloadClient.indexMediaUrl(
+                mediaModalResult.sourceUrl,
+                singleOnly,
+              ),
+            );
+          } finally {
+            setMediaSwitching(false);
+          }
+        }}
+        onDownload={handleQueueMediaEntries}
+      />
+
+      <DownloadDetailsModal
+        task={!isTauri ? detailsTask : null}
+        speedHistory={detailsTask ? speedHistory[detailsTask.id] ?? [] : []}
+        onClose={() => setDetailsTaskId(null)}
+        onPause={handlePauseTask}
+        onResume={handleResumeTask}
+        onRemove={handleRemoveTask}
+        onOpenFolder={(p) => downloadClient.openFolderPath(p)}
+      />
+
+      <DeleteConfirmModal
+        tasks={tasks.filter((t) => deleteConfirmIds.includes(t.id))}
+        onCancel={() => setDeleteConfirmIds([])}
+        onConfirm={executeConfirmedDelete}
+      />
+
+      {optionsModalOpen && (
+        <div
+          className="tl-modal-backdrop"
+          onMouseDown={() => setOptionsModalOpen(false)}
+        >
+          <div
+            className="tl-idmdlg fluent-card"
+            style={{
+              width: 760,
+              maxHeight: "82vh",
+              display: "flex",
+              flexDirection: "column",
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: 14 }}>
+              <SettingsView
+                settings={settings}
+                engineConfig={engineConfig}
+                onUpdateSettings={handleUpdateSettings}
+                onUpdateEngineConfig={handleUpdateEngineConfig}
+                onBrowseDownloadDir={() => void handleBrowseDownloadDir()}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {categoryMenu && (() => {
+        const catIdx = categories.findIndex((c) => c.id === categoryMenu.cat.id);
+        const canMoveUp = catIdx > 0;
+        const canMoveDown = catIdx >= 0 && catIdx < categories.length - 1;
+        return (
+          <div
+            ref={categoryMenuRef}
+            className="col-context-menu cat-context-menu"
+            style={{
+              left:
+                categoryMenuAdjustedPos?.left ??
+                Math.max(8, Math.min(categoryMenu.x, window.innerWidth - 230)),
+              top:
+                categoryMenuAdjustedPos?.top ??
+                Math.max(8, Math.min(categoryMenu.y, window.innerHeight - 310)),
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+            role="menu"
+          >
+            <button
+              type="button"
+              className="dropdown-menu-item cat-menu-item"
+              onClick={() => {
+                const target = categoryMenu.cat;
+                setCategoryMenu(null);
+                setCategoryModalState({ open: true, editing: target });
+              }}
+            >
+              <span className="cat-menu-ico" aria-hidden="true">
+                <EditRegular />
+              </span>
+              <span>Edit Category</span>
+            </button>
+            <button
+              type="button"
+              className="dropdown-menu-item cat-menu-item"
+              onClick={() => {
+                const targetCat = categoryMenu.cat;
+                setCategoryMenu(null);
+                void (async () => {
+                  const dir = await resolveAndPrepareCategoryDir(
+                    targetCat.id,
+                    targetCat.saveDir,
+                    false,
+                  );
+                  await downloadClient.openFolderPath(dir);
+                })();
+              }}
+            >
+              <span className="cat-menu-ico" aria-hidden="true">
+                <FolderOpenRegular />
+              </span>
+              <span>Open Folder</span>
+            </button>
+            <div className="dropdown-divider" />
+            <button
+              type="button"
+              className="dropdown-menu-item cat-menu-item"
+              disabled={!canMoveUp}
+              onClick={() => {
+                const id = categoryMenu.cat.id;
+                setCategoryMenu(null);
+                handleMoveCategory(id, -1);
+              }}
+            >
+              <span className="cat-menu-ico" aria-hidden="true">
+                <ArrowUpRegular />
+              </span>
+              <span>Move Up</span>
+            </button>
+            <button
+              type="button"
+              className="dropdown-menu-item cat-menu-item"
+              disabled={!canMoveDown}
+              onClick={() => {
+                const id = categoryMenu.cat.id;
+                setCategoryMenu(null);
+                handleMoveCategory(id, 1);
+              }}
+            >
+              <span className="cat-menu-ico" aria-hidden="true">
+                <ArrowDownRegular />
+              </span>
+              <span>Move Down</span>
+            </button>
+            <div className="dropdown-divider" />
+            <button
+              type="button"
+              className="dropdown-menu-item cat-menu-item"
+              onClick={() => {
+                setCategoryMenu(null);
+                setCategoryModalState({ open: true, editing: null });
+              }}
+            >
+              <span className="cat-menu-ico" aria-hidden="true">
+                <AddRegular />
+              </span>
+              <span>Add Category</span>
+            </button>
+            <button
+              type="button"
+              className="dropdown-menu-item cat-menu-item"
+              onClick={() => {
+                setCategoryMenu(null);
+                handleAutoCategorizeDownloads();
+              }}
+            >
+              <span className="cat-menu-ico" aria-hidden="true">
+                <ArrowSyncRegular />
+              </span>
+              <span>Auto Categorize Downloads</span>
+            </button>
+            <button
+              type="button"
+              className="dropdown-menu-item cat-menu-item"
+              onClick={() => {
+                setCategoryMenu(null);
+                handleRestoreDefaultCategories();
+              }}
+            >
+              <span className="cat-menu-ico" aria-hidden="true">
+                <ArrowCounterclockwiseRegular />
+              </span>
+              <span>Restore Defaults</span>
+            </button>
+            <div className="dropdown-divider" />
+            <button
+              type="button"
+              className="dropdown-menu-item cat-menu-item is-danger"
+              disabled={categories.length <= 1}
+              onClick={() => {
+                const id = categoryMenu.cat.id;
+                setCategoryMenu(null);
+                handleDeleteCategory(id);
+              }}
+            >
+              <span className="cat-menu-ico" aria-hidden="true">
+                <DeleteRegular />
+              </span>
+              <span>Delete Category</span>
+            </button>
+          </div>
+        );
+      })()}
+
+      {folderNotice && (
+        <div className="tl-folder-toast" role="status" aria-live="polite">
+          <div className="tl-folder-toast-ico" aria-hidden="true">
+            <FolderOpenRegular />
+          </div>
+          <div className="tl-folder-toast-body">
+            <div className="tl-folder-toast-title">{folderNotice.title}</div>
+            <div className="tl-folder-toast-detail" title={folderNotice.detail}>
+              {folderNotice.detail}
+            </div>
+          </div>
+          <div className="tl-folder-toast-actions">
+            {categories.some((c) => c.id === folderNotice.categoryId) && (
+              <button
+                type="button"
+                className="tl-folder-toast-btn"
+                onClick={() => {
+                  const cat = categories.find(
+                    (c) => c.id === folderNotice.categoryId,
+                  );
+                  setFolderNotice(null);
+                  if (cat) {
+                    setCategoryModalState({ open: true, editing: cat });
+                  }
+                }}
+              >
+                Modify
+              </button>
+            )}
+            <button
+              type="button"
+              className="tl-folder-toast-close"
+              aria-label="Dismiss notification"
+              onClick={() => setFolderNotice(null)}
+            >
+              <DismissRegular />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {availableUpdate && !folderNotice && (
+        <div className="tl-folder-toast" role="status" aria-live="polite">
+          <div className="tl-folder-toast-ico" aria-hidden="true">
+            <ArrowSyncRegular />
+          </div>
+          <div className="tl-folder-toast-body">
+            <div className="tl-folder-toast-title">
+              Update Available: {availableUpdate.tagName}
+            </div>
+            <div className="tl-folder-toast-detail">
+              {availableUpdate.releaseName} ({availableUpdate.edition} Edition)
+            </div>
+          </div>
+          <div className="tl-folder-toast-actions">
+            <button
+              type="button"
+              className="tl-folder-toast-btn"
+              onClick={() => {
+                setAvailableUpdate(null);
+                window.localStorage.setItem("threadlink_options_tab", "about");
+                if (isTauri) {
+                  void downloadClient.openOptionsWindow();
+                  window.setTimeout(() => {
+                    void emit("options://select-tab", "about");
+                  }, 180);
+                } else {
+                  setOptionsModalOpen(true);
+                }
+              }}
+            >
+              Update Now
+            </button>
+            <button
+              type="button"
+              className="tl-folder-toast-close"
+              aria-label="Dismiss update notification"
+              onClick={() => setAvailableUpdate(null)}
+            >
+              <DismissRegular />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <CategoryModal
+        open={categoryModalState.open}
+        initialCategory={categoryModalState.editing}
+        defaultDownloadDir={engineConfig.downloadDir}
+        onClose={() => setCategoryModalState({ open: false, editing: null })}
+        onSave={handleSaveCategory}
+      />
+    </div>
+  );
+}

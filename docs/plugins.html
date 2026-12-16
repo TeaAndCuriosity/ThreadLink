@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Plugins &amp; Icon Packs SDK — ThreadLink</title>
+    <link rel="icon" type="image/svg+xml" href="icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <nav class="site-nav">
+      <div class="nav-inner">
+        <a class="brand" href="index.html">
+          <img src="icon.svg" alt="" width="22" height="22" />
+          <span>ThreadLink</span>
+        </a>
+        <div class="nav-links">
+          <a href="index.html">Overview</a>
+          <a href="roadmap.html">Progress</a>
+          <a href="plugins.html">Plugins &amp; SDK</a>
+        </div>
+      </div>
+    </nav>
+
+    <main>
+      <header class="hero">
+        <div>
+          <h1>Plugins &amp; Icon Packs</h1>
+          <p class="subtitle">
+            Manifest schemas for third-party site resolvers, hooks, and custom UI icon archives.
+          </p>
+        </div>
+      </header>
+
+      <section>
+        <div class="actions" style="justify-content: space-between; align-items: center; margin-bottom: 10px;">
+          <h2 style="margin: 0;">Plugin Manifest Schema (<code>plugin.json</code>)</h2>
+          <button type="button" class="btn" data-copy-target="plugin-sample">Copy JSON</button>
+        </div>
+        <div class="card">
+          <pre id="plugin-sample" class="code-block">{
+  "id": "com.example.custom-resolver",
+  "name": "Example Site Resolver",
+  "version": "1.0.0",
+  "author": "Developer",
+  "kind": "resolver",
+  "domains": ["example.com"],
+  "entry": "resolver.js",
+  "description": "Resolves direct media or file URLs for supported hosts.",
+  "enabled": true
+}</pre>
+        </div>
+      </section>
+
+      <section>
+        <div class="actions" style="justify-content: space-between; align-items: center; margin-bottom: 10px;">
+          <h2 style="margin: 0;">Icon Pack Archive Schema (<code>.zip</code> / <code>pack.json</code>)</h2>
+          <button type="button" class="btn" data-copy-target="pack-sample">Copy JSON</button>
+        </div>
+        <div class="card">
+          <pre id="pack-sample" class="code-block">{
+  "id": "custom.minimal.icons",
+  "name": "Minimal Monochrome Pack",
+  "version": "1.0.0",
+  "author": "Designer",
+  "description": "Maps toolbar and sidebar slot names to custom SVG or PNG icons.",
+  "icons": {
+    "addUrl": "icons/add.svg",
+    "allDownloads": "icons/downloads.svg"
+  }
+}</pre>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>ThreadLink SDK v1</span>
+      <span>Plugins Folder: app_data_dir/plugins/</span>
+    </footer>
+
+    <script src="app.js"></script>
+  </body>
+</html>
