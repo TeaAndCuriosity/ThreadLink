@@ -200,20 +200,16 @@ export default function SettingsView({
   }, []);
 
   const handleOpenUpdateWindow = async () => {
-    const betaEnabled = settings.betaUpdates !== false;
     if ("__TAURI_INTERNALS__" in window) {
       await downloadClient.openSubwindow({
         label: "update-check",
         title: "Software Update",
         width: 440,
-        height: 290,
-        minWidth: 400,
-        minHeight: 240,
+        height: 196,
+        minWidth: 420,
+        minHeight: 185,
         resizable: false,
       });
-      window.setTimeout(() => {
-        void emit("updater://check-now", { betaEnabled });
-      }, 160);
     } else {
       setUpdateModalOpen(true);
     }
@@ -312,17 +308,16 @@ export default function SettingsView({
                 <CustomSelect
                   className="settings-row-select"
                   ariaLabel="Max concurrent downloads"
-                  value={String(engineConfig.maxConcurrentDownloads)}
+                  value={String(Math.max(1, Math.min(3, engineConfig.maxConcurrentDownloads || 3)))}
                   options={[
                     { value: "1", label: "1 File", hint: "Sequential" },
                     { value: "2", label: "2 Files", hint: "Balanced" },
-                    { value: "3", label: "3 Files", hint: "Recommended" },
-                    { value: "5", label: "5 Files", hint: "Aggressive" },
+                    { value: "3", label: "3 Files", hint: "Max recommended" },
                   ]}
                   onChange={(v) =>
                     onUpdateEngineConfig({
                       ...engineConfig,
-                      maxConcurrentDownloads: Number(v),
+                      maxConcurrentDownloads: Math.max(1, Math.min(3, Number(v) || 3)),
                     })
                   }
                 />

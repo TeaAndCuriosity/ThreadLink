@@ -195,6 +195,54 @@ pub fn restore_or_center_main(app: &AppHandle, win: &WebviewWindow) {
     let _ = win.set_focus();
 }
 
+pub fn resolve_saved_subwindow_logical(
+    app: &AppHandle,
+    label: &str,
+    min_width: f64,
+    min_height: f64,
+    resizable: bool,
+) -> Option<(f64, f64, Option<(f64, f64)>)> {
+    let store = app.state::<WindowStateStore>();
+    let bounds = store.get(label)?;
+    let monitors = app
+        .get_webview_window("main")
+        .and_then(|m| m.available_monitors().ok())
+        .unwrap_or_default();
+    if !is_visible_on_monitors(&bounds, &monitors) {
+        return None;
+    }
+
+    let cx = bounds.x.saturating_add((bounds.width as i32) / 2);
+    let cy = bounds.y.saturating_add((bounds.height as i32) / 2);
+    let scale = monitors
+        .iter()
+        .find(|m| {
+            let mp = m.position();
+            let ms = m.size();
+            cx >= mp.x
+                && cy >= mp.y
+                && cx < mp.x.saturating_add(ms.width as i32)
+                && cy < mp.y.saturating_add(ms.height as i32)
+        })
+        .map(|m| m.scale_factor())
+        .or_else(|| {
+            app.get_webview_window("main")
+                .and_then(|m| m.scale_factor().ok())
+        })
+        .unwrap_or(1.0);
+
+    let lx = bounds.x as f64 / scale;
+    let ly = bounds.y as f64 / scale;
+    let lw = bounds.width as f64 / scale;
+    let lh = bounds.height as f64 / scale;
+    let size = if resizable && lw >= min_width && lh >= min_height {
+        Some((lw, lh))
+    } else {
+        None
+    };
+    Some((lx, ly, size))
+}
+
 pub fn position_subwindow(
     app: &AppHandle,
     win: &WebviewWindow,

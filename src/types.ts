@@ -121,6 +121,7 @@ export interface DownloadTask {
   segmentProgress: number[];
   addedAt: string;
   mediaQuality?: string;
+  referrer?: string;
   error?: string;
 }
 
@@ -223,6 +224,17 @@ export interface UpdateCheckResult {
   edition: string;
   isStore: boolean;
   storeUrl: string;
+  requiresReinstall?: boolean;
+  extensionUpdated?: boolean;
+}
+
+export interface PostUpdateNotice {
+  previousVersion: string;
+  version: string;
+  releaseName: string;
+  releaseNotes: string;
+  extensionUpdated: boolean;
+  requiresReinstall: boolean;
 }
 
 type StringOrEmpty = string;

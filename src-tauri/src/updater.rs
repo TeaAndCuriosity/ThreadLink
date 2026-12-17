@@ -1,6 +1,6 @@
 use crate::paths::{
-    current_exe_dir, is_msix_store_mode, is_portable_mode, windows_os_info, APP_BUILD_VERSION,
-    GITHUB_REPO_SLUG, MS_STORE_PROTOCOL_URL,
+    app_data_dir, current_exe_dir, is_msix_store_mode, is_portable_mode, windows_os_info,
+    APP_BUILD_VERSION, GITHUB_REPO_SLUG, MS_STORE_PROTOCOL_URL,
 };
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -51,6 +51,19 @@ pub struct UpdateCheckResult {
     pub edition: String,
     pub is_store: bool,
     pub store_url: String,
+    pub requires_reinstall: bool,
+    pub extension_updated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostUpdateNotice {
+    pub previous_version: String,
+    pub version: String,
+    pub release_name: String,
+    pub release_notes: String,
+    pub extension_updated: bool,
+    pub requires_reinstall: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -146,14 +159,47 @@ fn compare_semver(a: &str, b: &str) -> Ordering {
     }
 }
 
+fn release_flags_major_reinstall(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    lower.contains("[major-reinstall]")
+        || lower.contains("[reinstall-required]")
+        || lower.contains("requires full reinstall")
+        || lower.contains("reinstall required")
+}
+
+fn release_mentions_extension_update(body: &str, asset_name: Option<&str>) -> bool {
+    let lower = body.to_ascii_lowercase();
+    if lower.contains("[extension-update]")
+        || lower.contains("extension")
+        || lower.contains("chrome")
+        || lower.contains("firefox")
+    {
+        return true;
+    }
+    asset_name
+        .map(|n| {
+            let nl = n.to_ascii_lowercase();
+            nl.contains("-app-") || nl.contains("portable") || nl.ends_with(".exe")
+        })
+        .unwrap_or(false)
+}
+
 fn pick_best_asset<'a>(
     assets: &'a [GithubAsset],
     portable: bool,
     is_legacy: bool,
+    force_full_installer: bool,
 ) -> Option<&'a GithubAsset> {
     let score = |name: &str| -> i32 {
         let lower = name.to_ascii_lowercase();
+        let is_slim_app_zip = lower.ends_with(".zip")
+            && (lower.contains("-app-") || lower.contains("app-update"))
+            && !lower.contains("extension");
+
         if portable {
+            if !force_full_installer && is_slim_app_zip {
+                return 110;
+            }
             if lower.contains("portable") && lower.ends_with(".zip") {
                 return 100;
             }
@@ -164,6 +210,12 @@ fn pick_best_asset<'a>(
                 return 60;
             }
             return -1;
+        }
+
+        // Standard / currentUser installs prefer slim in-place app+extension archive (~12-15 MB)
+        // unless the release is flagged as a major reinstall requiring full dependency setup.
+        if !force_full_installer && is_slim_app_zip {
+            return 115;
         }
 
         if is_legacy {
@@ -275,6 +327,8 @@ fn build_check_result(releases: Vec<GithubRelease>, include_beta: bool) -> Resul
             edition: edition.to_string(),
             is_store: store,
             store_url: MS_STORE_PROTOCOL_URL.to_string(),
+            requires_reinstall: false,
+            extension_updated: false,
         });
     };
 
@@ -287,11 +341,20 @@ fn build_check_result(releases: Vec<GithubRelease>, include_beta: bool) -> Resul
 
     let update_available =
         compare_semver(&latest_clean, APP_BUILD_VERSION) == Ordering::Greater;
+    let body_text = rel.body.unwrap_or_default();
+    let force_full = release_flags_major_reinstall(&body_text);
     let best_asset = if store {
         None
     } else {
-        pick_best_asset(&rel.assets, portable, is_legacy)
+        pick_best_asset(&rel.assets, portable, is_legacy, force_full)
     };
+    let chosen_name = best_asset.map(|a| a.name.clone());
+    let chosen_is_setup = chosen_name
+        .as_deref()
+        .map(|n| n.to_ascii_lowercase().ends_with(".exe") && !n.to_ascii_lowercase().contains("portable"))
+        .unwrap_or(false);
+    let requires_reinstall = force_full || (!portable && chosen_is_setup);
+    let extension_updated = release_mentions_extension_update(&body_text, chosen_name.as_deref());
 
     Ok(UpdateCheckResult {
         current_version: APP_BUILD_VERSION.to_string(),
@@ -301,14 +364,16 @@ fn build_check_result(releases: Vec<GithubRelease>, include_beta: bool) -> Resul
         tag_name: rel.tag_name,
         is_prerelease: rel.prerelease,
         published_at: rel.published_at.unwrap_or_default(),
-        release_notes: rel.body.unwrap_or_default(),
+        release_notes: body_text,
         html_url: rel.html_url,
-        asset_name: best_asset.map(|a| a.name.clone()),
+        asset_name: chosen_name,
         asset_size: best_asset.map(|a| a.size).unwrap_or(0),
         download_url: best_asset.map(|a| a.browser_download_url.clone()),
         edition: edition.to_string(),
         is_store: store,
         store_url: MS_STORE_PROTOCOL_URL.to_string(),
+        requires_reinstall,
+        extension_updated,
     })
 }
 
@@ -431,6 +496,19 @@ pub async fn download_and_install_update(
         "Installing update and restarting...",
     );
 
+    let notice = PostUpdateNotice {
+        previous_version: APP_BUILD_VERSION.to_string(),
+        version: info.latest_version.clone(),
+        release_name: info.release_name.clone(),
+        release_notes: info.release_notes.clone(),
+        extension_updated: info.extension_updated,
+        requires_reinstall: info.requires_reinstall,
+    };
+    if let Ok(json_str) = serde_json::to_string(&notice) {
+        let notice_path = app_data_dir(&app).join("post-update-notice.json");
+        let _ = std::fs::write(notice_path, json_str);
+    }
+
     let lower = asset_name.to_ascii_lowercase();
     if is_portable_mode() || lower.contains("portable") || lower.ends_with(".zip") {
         apply_portable_update(&downloaded_path, &stage_dir)?;
@@ -440,6 +518,19 @@ pub async fn download_and_install_update(
 
     app.exit(0);
     Ok(())
+}
+
+#[tauri::command]
+pub fn consume_post_update_notice(app: AppHandle) -> Option<PostUpdateNotice> {
+    let notice_path = app_data_dir(&app).join("post-update-notice.json");
+    let raw = std::fs::read_to_string(&notice_path).ok()?;
+    let _ = std::fs::remove_file(&notice_path);
+    let parsed = serde_json::from_str::<PostUpdateNotice>(&raw).ok()?;
+    if parsed.previous_version == APP_BUILD_VERSION && compare_semver(&parsed.version, APP_BUILD_VERSION) != Ordering::Equal {
+        // Still running pre-update build (e.g. cancelled setup); avoid showing stale notice yet.
+        return None;
+    }
+    Some(parsed)
 }
 
 fn verify_pe_binary(path: &Path) -> Result<(), String> {

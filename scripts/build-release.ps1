@@ -1,5 +1,5 @@
 ﻿param(
-  [string]$Version = "0.1.0-beta.3",
+  [string]$Version = "0.1.0-beta.4",
   [switch]$IncludeLegacy,
   [switch]$IncludeStore,
   [switch]$SkipInstaller
@@ -69,9 +69,9 @@ try {
   }
 
   # Copy browser extensions
-  $ExtSrc = Join-Path $ManagerRoot "Extension"
+  $ExtSrc = Join-Path $ManagerRoot "extension"
   if (Test-Path $ExtSrc) {
-    Copy-Item $ExtSrc -Destination (Join-Path $PortableRoot "Extension") -Recurse -Force
+    Copy-Item $ExtSrc -Destination (Join-Path $PortableRoot "extension") -Recurse -Force
   }
 
   @"
@@ -83,8 +83,8 @@ All settings, download history, plugins, icon packs, and WebView2 data
 are stored inside the ./data directory next to ThreadLink.exe.
 
 Browser Extensions:
-  - Chrome / Edge: Load unpacked from Extension\chrome-extension\
-  - Firefox: Load manifest from Extension\firefox-extension\manifest.json
+  - Chrome / Edge: Load unpacked from extension\chrome-extension\
+  - Firefox: Load manifest from extension\firefox-extension\manifest.json
 
 Project & Updates:
   https://github.com/TeaAndCuriosity/ThreadLink
@@ -95,6 +95,24 @@ Project & Updates:
   Compress-Archive -Path "$PortableRoot\*" -DestinationPath $PortableZip -CompressionLevel Optimal
   Remove-Item $PortableStage -Recurse -Force -ErrorAction SilentlyContinue
   Write-Host "Created: $PortableZip"
+
+  # 2b. Package Slim In-Place Auto-Update ZIP (ThreadLink.exe + extension/ + CRT DLLs, ~6-10 MB)
+  Write-Host "==> Packaging Slim Auto-Update Archive..."
+  $AppStage = Join-Path $env:TEMP "threadlink-app-update-$Version"
+  Remove-Item $AppStage -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Path $AppStage -Force | Out-Null
+  Copy-Item $ExePath -Destination (Join-Path $AppStage "ThreadLink.exe") -Force
+  Get-ChildItem -Path $TargetReleaseDir -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
+    Copy-Item $_.FullName -Destination (Join-Path $AppStage $_.Name) -Force
+  }
+  if (Test-Path $ExtSrc) {
+    Copy-Item $ExtSrc -Destination (Join-Path $AppStage "extension") -Recurse -Force
+  }
+  $AppZip = Join-Path $OutDir "ThreadLink-$Version-app-x64.zip"
+  if (Test-Path $AppZip) { Remove-Item $AppZip -Force }
+  Compress-Archive -Path "$AppStage\*" -DestinationPath $AppZip -CompressionLevel Optimal
+  Remove-Item $AppStage -Recurse -Force -ErrorAction SilentlyContinue
+  Write-Host "Created: $AppZip"
 
   # 3. Optional Legacy Windows (< Windows 10) All-in-One Setup using WebView2 v109 + VC++ Redist
   $LegacyWvExe = Join-Path $ManagerRoot "src-tauri\legacy-deps\MicrosoftEdgeWebView2_109_x64.exe"
@@ -124,7 +142,7 @@ Project & Updates:
   }
 
   # 3c. Standalone Browser Extensions Package (ThreadLink-Browser-Extensions.zip)
-  $ExtSrcDir = Join-Path $ManagerRoot "Extension"
+  $ExtSrcDir = Join-Path $ManagerRoot "extension"
   if (Test-Path $ExtSrcDir) {
     Write-Host "==> Packaging Standalone Browser Extensions ZIP..."
     $ExtStage = Join-Path $env:TEMP "threadlink-ext-$Version"

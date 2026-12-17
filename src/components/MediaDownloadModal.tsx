@@ -1,9 +1,49 @@
 import { useEffect, useMemo, useState } from "react";
-import type { MediaEntry, MediaIndexResult } from "../types";
+import type { DownloadTask, MediaEntry, MediaIndexResult } from "../types";
 import { cleanDownloadName } from "../utils/formatters";
 import CustomSelect from "./CustomSelect";
 import FluentCheckbox from "./FluentCheckbox";
 import { CheckIcon, CloseIcon, VideoFileIcon } from "./WinIcons";
+
+function normalizeMediaUrlKey(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    if (u.hostname.includes("youtube.com") && u.pathname === "/watch") {
+      const v = u.searchParams.get("v");
+      if (v) return `yt:${v}`;
+    }
+    if (u.hostname === "youtu.be" && u.pathname.length > 1) {
+      return `yt:${u.pathname.slice(1).split("/")[0]}`;
+    }
+    u.searchParams.delete("list");
+    u.searchParams.delete("index");
+    return `${u.hostname.toLowerCase()}${u.pathname}${u.search}`.replace(/\/+$/, "");
+  } catch {
+    return rawUrl.trim().toLowerCase();
+  }
+}
+
+function readCompletedSets(): { urls: Set<string>; titles: Set<string> } {
+  const urls = new Set<string>();
+  const titles = new Set<string>();
+  try {
+    const raw = window.localStorage.getItem("threadlink_tasks_v1");
+    if (!raw) return { urls, titles };
+    const parsed = JSON.parse(raw) as DownloadTask[];
+    if (!Array.isArray(parsed)) return { urls, titles };
+    for (const t of parsed) {
+      if (t?.status !== "completed") continue;
+      if (t.url) urls.add(normalizeMediaUrlKey(t.url));
+      if (t.fileName) {
+        const stem = cleanDownloadName(t.fileName.replace(/\.[^.]+$/, ""), 90).toLowerCase();
+        if (stem) titles.add(stem);
+      }
+    }
+  } catch {
+    // Ignore parse errors
+  }
+  return { urls, titles };
+}
 
 interface MediaDownloadPanelProps {
   result: MediaIndexResult;
@@ -36,8 +76,32 @@ export function MediaDownloadPanel({
   const [quality, setQuality] = useState<string>("best");
   const [busy, setBusy] = useState(false);
 
+  const downloadedIdSet = useMemo(() => {
+    const { urls, titles } = readCompletedSets();
+    const out = new Set<string>();
+    for (const e of result.entries) {
+      const urlKey = normalizeMediaUrlKey(e.url);
+      const titleKey = cleanDownloadName(e.title, 90).toLowerCase();
+      if (urls.has(urlKey) || (titleKey && titles.has(titleKey))) {
+        out.add(e.id);
+      }
+    }
+    return out;
+  }, [result]);
+
   useEffect(() => {
-    setSelectedIds(new Set(result.entries.map((e) => e.id)));
+    const isPlaylist = result.kind === "playlist" || result.entries.length > 1;
+    if (isPlaylist) {
+      setSelectedIds(
+        new Set(
+          result.entries
+            .filter((e) => !downloadedIdSet.has(e.id))
+            .map((e) => e.id),
+        ),
+      );
+    } else {
+      setSelectedIds(new Set(result.entries.map((e) => e.id)));
+    }
     setFormatMode("video");
     if (result.kind === "video" && result.availableHeights.length > 0) {
       const top = result.availableHeights[0];
@@ -47,7 +111,7 @@ export function MediaDownloadPanel({
     } else {
       setQuality("best");
     }
-  }, [result]);
+  }, [result, downloadedIdSet]);
 
   const selectedEntries = useMemo(
     () => result.entries.filter((e) => selectedIds.has(e.id)),
@@ -335,6 +399,7 @@ export function MediaDownloadPanel({
         >
           {result.entries.map((entry) => {
             const checked = selectedIds.has(entry.id);
+            const alreadyDownloaded = downloadedIdSet.has(entry.id);
             return (
               <div
                 key={entry.id}
@@ -366,6 +431,7 @@ export function MediaDownloadPanel({
                   borderBottom: "1px solid var(--outline-variant)",
                   cursor: "pointer",
                   background: checked ? "var(--surface-low)" : "transparent",
+                  opacity: alreadyDownloaded && !checked ? 0.72 : 1,
                 }}
               >
                 <FluentCheckbox checked={checked} />
@@ -400,6 +466,21 @@ export function MediaDownloadPanel({
                 >
                   {cleanDownloadName(entry.title)}
                 </span>
+                {alreadyDownloaded && (
+                  <span
+                    style={{
+                      fontSize: 10.5,
+                      padding: "1px 6px",
+                      borderRadius: 4,
+                      border: "1px solid var(--outline-variant)",
+                      background: "var(--surface-low)",
+                      color: "var(--on-surface-variant)",
+                      flexShrink: 0,
+                    }}
+                  >
+                    Downloaded
+                  </span>
+                )}
                 <span className="mono-sm">
                   {formatDuration(entry.durationSecs)}
                 </span>
@@ -420,7 +501,11 @@ export function MediaDownloadPanel({
       >
         <span style={{ fontSize: 12, color: "var(--on-surface-variant)" }}>
           {isCollection
-            ? `${selectedEntries.length} of ${result.entries.length} selected`
+            ? `${selectedEntries.length} of ${result.entries.length} selected${
+                downloadedIdSet.size > 0
+                  ? ` · ${downloadedIdSet.size} already downloaded`
+                  : ""
+              }`
             : "Automatically picks best matching quality"}
         </span>
         <div style={{ display: "flex", gap: 8 }}>

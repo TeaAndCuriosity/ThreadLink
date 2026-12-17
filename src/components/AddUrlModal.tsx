@@ -5,6 +5,7 @@ import { FolderRegular } from "@fluentui/react-icons";
 import { downloadClient } from "../services/downloadClient";
 import type { CategoryDef } from "../types";
 import CustomSelect from "./CustomSelect";
+import ErrorBanner from "./ErrorBanner";
 import { CloseIcon, DownloadIcon, PasteIcon } from "./WinIcons";
 
 interface AddUrlFormProps {
@@ -45,13 +46,18 @@ export function AddUrlForm({
     if (!("__TAURI_INTERNALS__" in window)) return;
     const win = getCurrentWindow();
     if (win.label !== "add-url") return;
+    const errExtra = errorMsg
+      ? Math.min(130, 36 + Math.ceil(errorMsg.length / 58) * 16)
+      : 0;
     const h = saveMenuOpen
       ? 368
       : authExpanded
-        ? 316
-        : statusNote || errorMsg
-          ? 262
-          : 238;
+        ? 316 + errExtra
+        : errorMsg
+          ? 246 + errExtra
+          : statusNote
+            ? 262
+            : 238;
     void win.setSize(new LogicalSize(520, h)).catch(() => {});
   }, [authExpanded, saveMenuOpen, statusNote, errorMsg]);
 
@@ -241,9 +247,7 @@ export function AddUrlForm({
         <div style={{ fontSize: 12, color: "var(--primary)" }}>{statusNote}</div>
       )}
 
-      {errorMsg && (
-        <div style={{ fontSize: 12, color: "var(--error)" }}>{errorMsg}</div>
-      )}
+      {errorMsg && <ErrorBanner message={errorMsg} />}
 
       {/* Compact Footer Row: Expand Options on Left + Cancel / Download on Right */}
       <div

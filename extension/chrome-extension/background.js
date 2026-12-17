@@ -180,7 +180,7 @@ async function checkBridgeOnline(port) {
     clearTimeout(timer);
     if (!resp.ok) return false;
     const data = await resp.json();
-    return data.firefoxEnabled !== false;
+    return data.chromeEnabled !== false;
   } catch {
     return false;
   }
@@ -194,7 +194,7 @@ async function sendToThreadLink(payload, timeoutMs = 2500) {
     const resp = await fetch(`http://127.0.0.1:${cfg.bridgePort}/api/queue`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, source: "firefox-extension" }),
+      body: JSON.stringify({ ...payload, source: "chrome-extension" }),
       signal: controller.signal
     });
     if (!resp.ok) {
@@ -253,7 +253,7 @@ async function reinjectOpenMediaTabs() {
     for (const tab of tabs) {
       if (!tab.id) continue;
       chrome.scripting
-        .executeScript({ target: { tabId: tab.id }, files: ["content.js"] })
+        .executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["content.js"] })
         .catch(() => {});
     }
   } catch {
@@ -280,13 +280,17 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   tabStreams.delete(tabId);
 });
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.url) {
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status === "loading" || changeInfo.url) {
     tabStreams.delete(tabId);
+    const pageUrl = changeInfo.url || tab?.url;
+    if (pageUrl) {
+      formatProbeCache.delete(normalizeProbeKey(pageUrl));
+    }
   }
 });
 
-// Passive media stream listener (captures direct video/* and audio/* streams for the floating overlay)
+// Passive media stream listener (captures direct video/*, audio/*, and HLS .m3u8 streams for the floating overlay)
 chrome.webRequest.onHeadersReceived.addListener(
   (details) => {
     if (details.tabId < 0 || details.statusCode < 200 || details.statusCode >= 300) {
@@ -295,43 +299,299 @@ chrome.webRequest.onHeadersReceived.addListener(
     const headers = details.responseHeaders || [];
     const ctHeader = headers.find((h) => h.name.toLowerCase() === "content-type");
     const clHeader = headers.find((h) => h.name.toLowerCase() === "content-length");
+    const cdHeader = headers.find((h) => h.name.toLowerCase() === "content-disposition");
     const mime = (ctHeader?.value || "").split(";")[0].trim().toLowerCase();
     const sizeBytes = Number(clHeader?.value || 0);
+    const lowerUrl = details.url.toLowerCase();
+
+    const cdNameMatch =
+      cdHeader?.value?.match(/filename\*\s*=\s*(?:UTF-8''|utf-8'')?([^;\r\n]+)/i) ||
+      cdHeader?.value?.match(/filename\s*=\s*"([^"]+)"/i) ||
+      cdHeader?.value?.match(/filename\s*=\s*([^;\r\n]+)/i);
+    let cdFileName = "";
+    if (cdNameMatch?.[1]) {
+      try {
+        cdFileName = decodeURIComponent(cdNameMatch[1].trim().replace(/^["']|["']$/g, ""));
+      } catch {
+        cdFileName = cdNameMatch[1].trim().replace(/^["']|["']$/g, "");
+      }
+    }
+    const cdExt = getExtFromName(cdFileName);
+
+    const isHlsManifest =
+      lowerUrl.includes(".m3u8") ||
+      mime.includes("mpegurl") ||
+      mime === "application/x-mpegurl" ||
+      mime === "application/vnd.apple.mpegurl";
+
+    const cleanPathUrl = lowerUrl.split("?")[0].split("#")[0];
+    const extMatch = cleanPathUrl.match(/\.(mp3|m4a|wav|flac|ogg|opus|aac|mp4|m4v|webm)$/);
+    const urlExt = extMatch ? extMatch[1] : "";
+    const resolvedPathExt = urlExt || cdExt;
+    const isAudioUrl = ["mp3", "m4a", "wav", "flac", "ogg", "opus", "aac"].includes(resolvedPathExt);
+    const isVideoUrl = ["mp4", "m4v", "webm"].includes(resolvedPathExt);
 
     const isMediaMime =
+      isHlsManifest ||
       mime.startsWith("video/") ||
-      mime.startsWith("audio/");
+      mime.startsWith("audio/") ||
+      isAudioUrl ||
+      isVideoUrl;
 
     if (!isMediaMime) return;
-    // Skip segmented DASH/HLS chunks (e.g. googlevideo chunks / byte ranges) to prevent broken 1-2 MB partial downloads
-    const lowerUrl = details.url.toLowerCase();
+    const isAudioStream = mime.startsWith("audio/") || isAudioUrl;
+    const minStreamBytes = isAudioStream ? 65536 : 262144;
+    // Skip segmented chunks (e.g. googlevideo chunks / byte ranges / .ts / .m4s), keeping HLS .m3u8 manifests
     if (
-      lowerUrl.includes("googlevideo.com") ||
-      lowerUrl.includes("range=") ||
-      lowerUrl.includes(".m4s") ||
-      lowerUrl.includes("/seg") ||
-      (sizeBytes > 0 && sizeBytes < 262144)
+      !isHlsManifest &&
+      (lowerUrl.includes("googlevideo.com") ||
+        lowerUrl.includes("range=") ||
+        lowerUrl.includes(".m4s") ||
+        lowerUrl.includes(".ts") ||
+        lowerUrl.includes("/seg") ||
+        (sizeBytes > 0 && sizeBytes < minStreamBytes))
     ) {
       return;
     }
 
     const cleanUrl = details.url;
-    const ext = mime.split("/")[1]?.replace("x-", "").toUpperCase() || "MEDIA";
-    const list = tabStreams.get(details.tabId) || [];
-    if (!list.some((s) => s.url === cleanUrl)) {
-      list.push({
-        url: cleanUrl,
-        mime,
-        label: `${ext}${sizeBytes > 0 ? ` · ${formatSize(sizeBytes)}` : ""}`,
-        sizeBytes
-      });
-      if (list.length > 20) list.shift();
-      tabStreams.set(details.tabId, list);
-    }
+    const mimeSub = mime.split("/")[1]?.replace(/^x-/, "").toLowerCase() || "";
+    const mimeMappedExt =
+      mime === "audio/mpeg" || mime === "audio/mp3"
+        ? "MP3"
+        : mime === "audio/mp4" || mime === "audio/m4a"
+          ? "M4A"
+          : mime === "audio/aac"
+            ? "AAC"
+            : mime === "audio/wav" || mime === "audio/wave" || mime === "audio/x-wav"
+              ? "WAV"
+              : mime === "audio/ogg"
+                ? "OGG"
+                : mime === "audio/flac"
+                  ? "FLAC"
+                  : mime === "audio/webm"
+                    ? "WEBM"
+                    : mimeSub.toUpperCase();
+    const ext = isHlsManifest
+      ? "HLS"
+      : resolvedPathExt
+        ? resolvedPathExt.toUpperCase()
+        : mimeMappedExt || (isAudioStream ? "MP3" : "MP4");
+    const resolvedMime = isHlsManifest
+      ? "application/vnd.apple.mpegurl"
+      : mime.startsWith("video/") || mime.startsWith("audio/")
+        ? mime
+        : isAudioUrl
+          ? `audio/${resolvedPathExt === "mp3" ? "mpeg" : resolvedPathExt}`
+          : "video/mp4";
+    const list = (tabStreams.get(details.tabId) || []).filter((s) => s.url !== cleanUrl);
+    list.push({
+      url: cleanUrl,
+      mime: resolvedMime,
+      ext: ext === "HLS" ? "mp4" : ext.toLowerCase(),
+      isHls: isHlsManifest,
+      dispTitle: cdFileName ? cdFileName.replace(/\.[^.]+$/, "") : "",
+      label: isHlsManifest
+        ? "HLS Stream"
+        : `${ext}${sizeBytes > 0 ? ` · ${formatSize(sizeBytes)}` : ""}`,
+      sizeBytes
+    });
+    if (list.length > 20) list.shift();
+    tabStreams.set(details.tabId, list);
   },
   { urls: ["*://*/*"], types: ["media", "xmlhttprequest", "other"] },
   ["responseHeaders"]
 );
+
+function inferHeightFromMeta(rawText) {
+  const mRes = String(rawText || "").match(/RESOLUTION\s*=\s*\d+x(\d+)/i);
+  if (mRes?.[1]) {
+    const h = Number(mRes[1]);
+    return h >= 2000 ? 2160 : h >= 1350 ? 1440 : h >= 1000 ? 1080 : h >= 680 ? 720 : h >= 440 ? 480 : h >= 320 ? 360 : 240;
+  }
+  const mP = String(rawText || "").match(/(?:NAME=["']?|[_/\-])(2160|1440|1080|720|480|360|240)[pP]?(?:["'_\-/.,]|$)/);
+  if (mP?.[1]) return Number(mP[1]);
+  const mBw = String(rawText || "").match(/BANDWIDTH\s*=\s*(\d+)/i);
+  if (mBw?.[1]) {
+    const bw = Number(mBw[1]);
+    if (bw >= 4500000) return 1080;
+    if (bw >= 2000000) return 720;
+    if (bw >= 900000) return 480;
+    return 360;
+  }
+  return 0;
+}
+
+function qualityLabelForHeight(h) {
+  if (h >= 2160) return "4K Ultra HD (2160p)";
+  if (h >= 1440) return "QHD (1440p)";
+  if (h >= 1080) return "Full HD (1080p)";
+  if (h >= 720) return "HD (720p)";
+  if (h >= 480) return "SD (480p)";
+  return `${h}p`;
+}
+
+function extractVariantsFromM3u8Text(text, baseUrl, pageTitle, durationSecs) {
+  const lines = String(text || "").split(/\r?\n/);
+  const seenHeights = new Set();
+  const formats = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line.startsWith("#EXT-X-STREAM-INF:")) continue;
+    let variantUrl = "";
+    for (let j = i + 1; j < lines.length; j++) {
+      const next = lines[j].trim();
+      if (next && !next.startsWith("#")) {
+        variantUrl = new URL(next, baseUrl).href;
+        break;
+      }
+    }
+    const normH = inferHeightFromMeta(line) || inferHeightFromMeta(variantUrl);
+    if (!normH || seenHeights.has(normH)) continue;
+    seenHeights.add(normH);
+    const bwMatch = line.match(/BANDWIDTH\s*=\s*(\d+)/i);
+    const bw = bwMatch?.[1] ? Number(bwMatch[1]) : 0;
+    const estBytes = durationSecs > 0 && bw > 0 ? Math.round((bw / 8) * durationSecs) : 0;
+    formats.push({
+      label: qualityLabelForHeight(normH),
+      quality: `${normH}p`,
+      ext: "mp4",
+      sizeBytes: estBytes,
+      height: normH,
+      streamUrl: variantUrl || baseUrl
+    });
+  }
+  if (formats.length === 0) return null;
+  formats.sort((a, b) => b.height - a.height);
+  formats.push({
+    label: "Audio Only (MP3)",
+    quality: "mp3",
+    ext: "mp3",
+    sizeBytes: 0,
+    height: 0,
+    streamUrl: baseUrl
+  });
+  return { title: pageTitle || "Video", formats };
+}
+
+async function probeHeadSize(url) {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 2200);
+    const resp = await fetch(url, { method: "HEAD", signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!resp.ok) return 0;
+    const cl = Number(resp.headers.get("content-length") || 0);
+    return Number.isFinite(cl) && cl > 0 ? cl : 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function parseHlsMasterVariants(streams, pageTitle, durationSecs = 0, inlineM3u8s = []) {
+  const byHeight = new Map();
+  let bestAudioUrl = "";
+
+  const mergeFormat = (fmt) => {
+    if (!fmt || !fmt.height) return;
+    const prev = byHeight.get(fmt.height);
+    const fmtIsMp4 = fmt.ext === "mp4" && !String(fmt.streamUrl).toLowerCase().includes(".m3u8");
+    const prevIsMp4 = prev && prev.ext === "mp4" && !String(prev.streamUrl).toLowerCase().includes(".m3u8");
+    if (!prev || (fmtIsMp4 && !prevIsMp4) || (fmt.sizeBytes > (prev.sizeBytes || 0))) {
+      byHeight.set(fmt.height, {
+        ...prev,
+        ...fmt,
+        sizeBytes: Math.max(fmt.sizeBytes || 0, prev?.sizeBytes || 0)
+      });
+    }
+  };
+
+  // 1. Parse all pre-fetched inline .m3u8 manifests cleanly (never stop at the first single-resolution manifest)
+  const inlineMap = new Map();
+  for (const item of Array.isArray(inlineM3u8s) ? inlineM3u8s : []) {
+    if (!item?.url || !item?.text) continue;
+    inlineMap.set(item.url, item.text);
+    if (!bestAudioUrl) bestAudioUrl = item.url;
+    const parsed = extractVariantsFromM3u8Text(item.text, item.url, pageTitle, durationSecs);
+    if (parsed?.formats) {
+      for (const f of parsed.formats) {
+        if (f.height > 0) mergeFormat(f);
+      }
+    }
+  }
+
+  // 2. Fetch any remaining .m3u8 manifests captured by webRequest / page hints not yet parsed
+  const hlsList = [...streams]
+    .filter((s) => (s.isHls || String(s.url).toLowerCase().includes(".m3u8")) && !inlineMap.has(s.url))
+    .sort((a, b) => (/master|playlist|multi/i.test(a.url) ? 0 : 1) - (/master|playlist|multi/i.test(b.url) ? 0 : 1))
+    .slice(0, 5);
+
+  await Promise.all(
+    hlsList.map(async (hls) => {
+      try {
+        const ctrl = new AbortController();
+        const tmr = setTimeout(() => ctrl.abort(), 2400);
+        const resp = await fetch(hls.url, { signal: ctrl.signal });
+        clearTimeout(tmr);
+        if (!resp.ok) return;
+        const text = await resp.text();
+        if (!bestAudioUrl) bestAudioUrl = hls.url;
+        const parsed = extractVariantsFromM3u8Text(text, hls.url, pageTitle, durationSecs);
+        if (parsed?.formats) {
+          for (const f of parsed.formats) {
+            if (f.height > 0) mergeFormat(f);
+          }
+        }
+      } catch {}
+    })
+  );
+
+  // 3. Merge direct .mp4 / hinted streams from page scripts, get_media endpoints, or webRequest
+  const headCheckTargets = [];
+  for (const s of streams) {
+    const h = Number(s.qualityHint) || inferHeightFromMeta(s.url);
+    if (!h) continue;
+    const isMp4 = /\.(mp4|m4v)(\?|$)/i.test(s.url) || (!s.isHls && String(s.mime || "").includes("mp4"));
+    mergeFormat({
+      label: qualityLabelForHeight(h),
+      quality: `${h}p`,
+      ext: "mp4",
+      sizeBytes: s.sizeBytes || 0,
+      height: h,
+      streamUrl: s.url
+    });
+    if (isMp4 && (!s.sizeBytes || s.sizeBytes === 0)) {
+      headCheckTargets.push({ height: h, url: s.url });
+    }
+    if (!bestAudioUrl) bestAudioUrl = s.url;
+  }
+
+  if (headCheckTargets.length > 0) {
+    await Promise.all(
+      headCheckTargets.slice(0, 6).map(async ({ height, url }) => {
+        const sz = await probeHeadSize(url);
+        const cur = byHeight.get(height);
+        if (sz > 0 && cur && cur.streamUrl === url) {
+          cur.sizeBytes = sz;
+        }
+      })
+    );
+  }
+
+  const formats = Array.from(byHeight.values()).sort((a, b) => b.height - a.height);
+  if (formats.length === 0) return null;
+  if (bestAudioUrl) {
+    formats.push({
+      label: "Audio Only (MP3)",
+      quality: "mp3",
+      ext: "mp3",
+      sizeBytes: 0,
+      height: 0,
+      streamUrl: bestAudioUrl
+    });
+  }
+  return { title: pageTitle || "Video", formats };
+}
 
 // Intercept browser downloads when autoCapture is enabled & Thread Link is reachable
 async function handleInterceptedDownload(item, suggest) {
@@ -434,17 +694,6 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     return;
   }
 
-  if (info.menuItemId === "tl-index-media") {
-    const url = info.linkUrl || info.pageUrl || tab?.url;
-    if (!url || (!url.startsWith("http://") && !url.startsWith("https://"))) return;
-    try {
-      await sendToThreadLink({ url, mode: "media_index" });
-    } catch {
-      // Desktop app offline
-    }
-    return;
-  }
-
   if (info.menuItemId === "tl-grab-page-links" && tab?.id) {
     try {
       const results = await chrome.scripting.executeScript({
@@ -468,16 +717,6 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg?.type === "checkStatus") {
-    (async () => {
-      const cfg = await getConfig();
-      const online = await checkBridgeOnline(cfg.bridgePort);
-      await updateBadge();
-      sendResponse({ online, cfg });
-    })();
-    return true;
-  }
-
   if (msg?.type === "getMediaStreams") {
     (async () => {
       const cfg = await getConfig();
@@ -490,9 +729,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg?.type === "fetchMediaFormats" && msg.url) {
     (async () => {
+      const tabId = sender.tab?.id;
+      const netStreamsNow = tabId ? (tabStreams.get(tabId) || []) : [];
+      const pageStreamsNow = Array.isArray(msg.pageStreams) ? msg.pageStreams : [];
+      const totalStreamSig = netStreamsNow.length + pageStreamsNow.length;
       const cacheKey = normalizeProbeKey(msg.url);
       const cached = formatProbeCache.get(cacheKey);
-      if (cached && Date.now() - cached.at < 15 * 60 * 1000) {
+      if (
+        cached &&
+        Date.now() - cached.at < 15 * 60 * 1000 &&
+        totalStreamSig <= (cached.streamCount || 0) &&
+        !(msg.force && !/(?:youtube\.com|youtu\.be)/i.test(cacheKey))
+      ) {
         sendResponse({ ok: true, data: cached.data });
         return;
       }
@@ -501,16 +749,68 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (!promise) {
           promise = (async () => {
             const cfg = await getConfig();
-            const resp = await fetch(`http://127.0.0.1:${cfg.bridgePort}/api/media-formats`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ url: cacheKey })
-            });
-            if (!resp.ok) return null;
-            const data = await resp.json();
-            if (data && Array.isArray(data.formats) && data.formats.length > 0) {
-              formatProbeCache.set(cacheKey, { at: Date.now(), data });
-              return data;
+            const mergedMap = new Map();
+            for (const s of [...netStreamsNow, ...pageStreamsNow]) {
+              if (s?.url && !mergedMap.has(s.url)) mergedMap.set(s.url, s);
+            }
+            const mergedStreams = Array.from(mergedMap.values());
+            const isYt = /(?:youtube\.com|youtu\.be)/i.test(cacheKey);
+            const durationSecs = Number(msg.duration) || 0;
+            const inlineM3u8s = Array.isArray(msg.inlineM3u8s) ? msg.inlineM3u8s : [];
+
+            if (!isYt && (mergedStreams.length > 0 || inlineM3u8s.length > 0)) {
+              const parsed = await parseHlsMasterVariants(
+                mergedStreams,
+                msg.title,
+                durationSecs,
+                inlineM3u8s
+              );
+              if (parsed && parsed.formats?.length > 0) {
+                formatProbeCache.set(cacheKey, {
+                  at: Date.now(),
+                  data: parsed,
+                  streamCount: totalStreamSig
+                });
+                return parsed;
+              }
+            }
+
+            try {
+              const resp = await fetch(`http://127.0.0.1:${cfg.bridgePort}/api/media-formats`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ url: cacheKey })
+              });
+              if (resp.ok) {
+                const data = await resp.json();
+                if (data && Array.isArray(data.formats) && data.formats.length > 0) {
+                  formatProbeCache.set(cacheKey, {
+                    at: Date.now(),
+                    data,
+                    streamCount: totalStreamSig
+                  });
+                  return data;
+                }
+              }
+            } catch {
+              // Desktop bridge probe failed or offline; continue to browser HLS fallback
+            }
+
+            if (mergedStreams.length > 0 || inlineM3u8s.length > 0) {
+              const parsed = await parseHlsMasterVariants(
+                mergedStreams,
+                msg.title,
+                durationSecs,
+                inlineM3u8s
+              );
+              if (parsed && parsed.formats?.length > 0) {
+                formatProbeCache.set(cacheKey, {
+                  at: Date.now(),
+                  data: parsed,
+                  streamCount: totalStreamSig
+                });
+                return parsed;
+              }
             }
             return null;
           })().finally(() => {
@@ -545,73 +845,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           mode: "confirm_download"
         });
         sendResponse({ ok: true });
-      } catch (err) {
+      } catch {
         sendResponse({ ok: false, error: "Open ThreadLink desktop app first" });
-      }
-    })();
-    return true;
-  }
-
-  if (msg?.type === "queueUrlFromOverlay" && msg.url) {
-    (async () => {
-      try {
-        await sendToThreadLink({
-          url: msg.url,
-          fileName: msg.fileName || undefined,
-          referrer: sender.tab?.url
-        });
-        sendResponse({ ok: true });
-      } catch (err) {
-        sendResponse({ ok: false, error: String(err) });
-      }
-    })();
-    return true;
-  }
-
-  if (msg?.type === "indexActiveTabMedia") {
-    (async () => {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.url || (!tab.url.startsWith("http://") && !tab.url.startsWith("https://"))) {
-        sendResponse({ ok: false, error: "No valid page URL" });
-        return;
-      }
-      try {
-        await sendToThreadLink({ url: tab.url, mode: "media_index" });
-        sendResponse({ ok: true });
-      } catch (err) {
-        sendResponse({ ok: false, error: "Open Thread Link desktop app first" });
-      }
-    })();
-    return true;
-  }
-
-  if (msg?.type === "grabActiveTabLinks") {
-    (async () => {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) {
-        sendResponse({ ok: false, error: "No active tab" });
-        return;
-      }
-      try {
-        const results = await chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          func: () => {
-            const anchors = Array.from(document.querySelectorAll("a[href]"));
-            const urls = anchors
-              .map((a) => a.href)
-              .filter((u) => u.startsWith("http://") || u.startsWith("https://"));
-            return Array.from(new Set(urls)).slice(0, 100);
-          }
-        });
-        const urls = results?.[0]?.result ?? [];
-        if (urls.length === 0) {
-          sendResponse({ ok: false, error: "No HTTP/HTTPS links found on this page" });
-          return;
-        }
-        await sendToThreadLink({ urls, referrer: tab.url });
-        sendResponse({ ok: true, count: urls.length });
-      } catch (err) {
-        sendResponse({ ok: false, error: String(err) });
       }
     })();
     return true;

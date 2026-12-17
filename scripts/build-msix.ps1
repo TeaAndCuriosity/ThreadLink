@@ -1,5 +1,5 @@
 param(
-  [string]$Version = "0.1.0-beta.3",
+  [string]$Version = "0.1.0-beta.4",
   [string]$MsixVersion = "",
   [switch]$SkipBuild
 )
@@ -117,9 +117,9 @@ try {
     Copy-Item "$ResSrc\*" -Destination $ResDestDir -Recurse -Force
   }
 
-  $ExtSrc = Join-Path $ManagerRoot "Extension"
+  $ExtSrc = Join-Path $ManagerRoot "extension"
   if (Test-Path $ExtSrc) {
-    Copy-Item $ExtSrc -Destination (Join-Path $StageDir "Extension") -Recurse -Force
+    Copy-Item $ExtSrc -Destination (Join-Path $StageDir "extension") -Recurse -Force
   }
 
   # Generate Store-required PNG icon assets

@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -23,34 +25,59 @@ import {
 } from "@fluentui/react-icons";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import AddUrlModal, { AddUrlForm } from "./components/AddUrlModal";
-import BatchGrabberView from "./components/BatchGrabberView";
 import BrandLogo from "./components/BrandLogo";
-import CategoryModal, { renderCategoryIconById } from "./components/CategoryModal";
+import { renderCategoryIconById } from "./components/CategoryModal";
 import CommandRibbon from "./components/CommandRibbon";
-import ConfirmDownloadView, {
-  type ConfirmedDownloadPayload,
-  type PendingConfirmDownload,
+import type {
+  ConfirmedDownloadPayload,
+  PendingConfirmDownload,
 } from "./components/ConfirmDownloadView";
-import CustomizeToolbarView from "./components/CustomizeToolbarView";
-import DeleteConfirmModal from "./components/DeleteConfirmModal";
-import DevicesView from "./components/DevicesView";
-import DownloadCompleteView, {
-  HIDE_COMPLETE_DLG_KEY,
-  type CompletedDownloadNotice,
-} from "./components/DownloadCompleteView";
-import DownloadDetailsModal, {
-  DownloadDetailsPanel,
-} from "./components/DownloadDetailsModal";
+import type { CompletedDownloadNotice } from "./components/DownloadCompleteView";
 import DownloadsView from "./components/DownloadsView";
-import MediaDownloadModal, {
-  MediaDownloadPanel,
-} from "./components/MediaDownloadModal";
-import PluginsView from "./components/PluginsView";
-import SettingsView from "./components/SettingsView";
 import SubWindowShell from "./components/SubWindowShell";
 import TitleBar from "./components/TitleBar";
-import UpdateCheckView from "./components/UpdateCheckView";
+
+const AddUrlModal = lazy(() => import("./components/AddUrlModal"));
+const AddUrlForm = lazy(() =>
+  import("./components/AddUrlModal").then((m) => ({ default: m.AddUrlForm })),
+);
+const BatchGrabberView = lazy(() => import("./components/BatchGrabberView"));
+const CategoryModal = lazy(() => import("./components/CategoryModal"));
+const ConfirmDownloadView = lazy(
+  () => import("./components/ConfirmDownloadView"),
+);
+const CustomizeToolbarView = lazy(
+  () => import("./components/CustomizeToolbarView"),
+);
+const DeleteConfirmModal = lazy(
+  () => import("./components/DeleteConfirmModal"),
+);
+const DevicesView = lazy(() => import("./components/DevicesView"));
+const DownloadCompleteView = lazy(
+  () => import("./components/DownloadCompleteView"),
+);
+const DownloadDetailsModal = lazy(
+  () => import("./components/DownloadDetailsModal"),
+);
+const DownloadDetailsPanel = lazy(() =>
+  import("./components/DownloadDetailsModal").then((m) => ({
+    default: m.DownloadDetailsPanel,
+  })),
+);
+const MediaDownloadModal = lazy(
+  () => import("./components/MediaDownloadModal"),
+);
+const MediaDownloadPanel = lazy(() =>
+  import("./components/MediaDownloadModal").then((m) => ({
+    default: m.MediaDownloadPanel,
+  })),
+);
+const PluginsView = lazy(() => import("./components/PluginsView"));
+const PostUpdateModal = lazy(() => import("./components/PostUpdateModal"));
+const SettingsView = lazy(() => import("./components/SettingsView"));
+const UpdateCheckView = lazy(() => import("./components/UpdateCheckView"));
+
+const HIDE_COMPLETE_DLG_KEY = "threadlink_hide_complete_dlg_v1";
 import {
   BoltIcon,
   CheckIcon,
@@ -89,6 +116,7 @@ import type {
   MediaEntry,
   MediaIndexResult,
   NavIconId,
+  PostUpdateNotice,
   UpdateCheckResult,
 } from "./types";
 
@@ -148,6 +176,13 @@ function readJson<T>(key: string, fallback: T): T {
 function isKnownMediaSite(url: string): boolean {
   try {
     const host = new URL(url).hostname.toLowerCase();
+    if (
+      /^([a-z0-9-]+\.)*(pornhub|xvideos\d*|xnxx\d*|xhamster\d*|redtube|youporn|spankbang|eporner|hqporner|tube8|txxx|missav|hanime|javhd|chaturbate|stripchat|motherless|beeg|youjizz|erome|rule34video)\.[a-z.]+$/i.test(
+        host,
+      )
+    ) {
+      return true;
+    }
     return [
       "youtube.com",
       "youtu.be",
@@ -173,6 +208,10 @@ function isKnownMediaSite(url: string): boolean {
       "loom.com",
       "ted.com",
       "bandcamp.com",
+      "bunkr.si",
+      "bunkr.cr",
+      "coomer.su",
+      "kemono.su",
     ].some((d) => host === d || host.endsWith(`.${d}`));
   } catch {
     return false;
@@ -356,6 +395,7 @@ export default function App() {
     detail: string;
   } | null>(null);
   const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null);
+  const [postUpdateNotice, setPostUpdateNotice] = useState<PostUpdateNotice | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
 
   // Navigation history stack (main window)
@@ -433,7 +473,7 @@ export default function App() {
 
   const resolvedDark =
     settings.theme === "dark" || (settings.theme === "system" && systemDark);
-  useEffect(() => {
+  useLayoutEffect(() => {
     document.documentElement.setAttribute(
       "data-theme",
       resolvedDark ? "dark" : "light",
@@ -475,6 +515,13 @@ export default function App() {
           threadsPerFile: Math.max(
             4,
             savedEngine?.threadsPerFile ?? prev.threadsPerFile,
+          ),
+          maxConcurrentDownloads: Math.max(
+            1,
+            Math.min(
+              3,
+              savedEngine?.maxConcurrentDownloads ?? prev.maxConcurrentDownloads,
+            ),
           ),
           downloadDir:
             savedEngine?.downloadDir ||
@@ -565,8 +612,11 @@ export default function App() {
   const updateCheckedBootRef = useRef(false);
   useEffect(() => {
     if (!isTauri || !isMainWindow || updateCheckedBootRef.current) return;
-    if (settings.autoCheckUpdates === false) return;
     updateCheckedBootRef.current = true;
+    void downloadClient.consumePostUpdateNotice().then((notice) => {
+      if (notice) setPostUpdateNotice(notice);
+    });
+    if (settings.autoCheckUpdates === false) return;
     const timer = window.setTimeout(() => {
       void downloadClient
         .checkForUpdates(settings.betaUpdates !== false)
@@ -575,10 +625,10 @@ export default function App() {
             setAvailableUpdate(res);
           }
         })
-        .catch(() => {
-          // Offline or no releases published yet
-        });
-    }, 3500);
+      .catch(() => {
+        // Offline or no releases published yet
+      });
+    }, 1200);
     return () => window.clearTimeout(timer);
   }, [isTauri, isMainWindow, settings.autoCheckUpdates, settings.betaUpdates]);
 
@@ -1027,6 +1077,7 @@ export default function App() {
 
   const handleQueueMediaEntries = useCallback(
     async (entries: MediaEntry[], quality: string) => {
+      if (entries.length === 0) return;
       const isAudio = quality === "mp3" || quality === "m4a";
       const ext = isAudio ? quality : "mp4";
       const targetCategory = isAudio ? "rhythm" : "videos";
@@ -1036,12 +1087,11 @@ export default function App() {
         true,
       );
       const mediaThreads = Math.max(4, Math.min(24, engineConfig.threadsPerFile));
-      let firstTaskId: string | null = null;
-      for (const entry of entries) {
-        const taskId = `media_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-        if (!firstTaskId) firstTaskId = taskId;
+      const baseTs = Date.now();
+      const newTasks: DownloadTask[] = entries.map((entry, idx) => {
+        const taskId = `media_${baseTs}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
         const cleanTitle = cleanDownloadName(entry.title, 90);
-        const newTask: DownloadTask = {
+        return {
           id: taskId,
           url: entry.url,
           fileName: `${cleanTitle}.${ext}`,
@@ -1050,106 +1100,197 @@ export default function App() {
           totalBytes: 0,
           downloadedBytes: 0,
           speedBps: 0,
-          status: "downloading",
+          status: "queued",
           threads: mediaThreads,
           supportsRanges: true,
-          savePath: "",
+          savePath: `${resolvedDir}\\${cleanTitle}.${ext}`,
           segmentProgress: Array.from({ length: mediaThreads }, () => 0),
           addedAt: new Date().toLocaleTimeString(),
           mediaQuality: quality,
         };
-        setTasks((prev) => [newTask, ...prev]);
-        setSelectedTaskIds([taskId]);
-        setSpeedHistory((prev) => ({ ...prev, [taskId]: [0] }));
+      });
 
-        const savePath = await downloadClient.startMediaDownload({
-          taskId,
-          url: entry.url,
-          title: cleanTitle,
-          quality,
-          downloadDir: resolvedDir,
-          organizeByCategory: false,
-          threads: mediaThreads,
-        });
-        setTasks((prev) =>
-          prev.map((t) => (t.id === taskId ? { ...t, savePath } : t)),
-        );
-      }
-      if (firstTaskId && entries.length === 1) {
-        openTransferWindowForTask(firstTaskId);
+      setTasks((prev) => [...newTasks, ...prev]);
+      setSelectedTaskIds([newTasks[0].id]);
+      setSpeedHistory((prev) => {
+        const next = { ...prev };
+        for (const t of newTasks) next[t.id] = [0];
+        return next;
+      });
+
+      if (newTasks.length === 1) {
+        openTransferWindowForTask(newTasks[0].id);
       }
     },
-    [engineConfig, openTransferWindowForTask, resolveAndPrepareCategoryDir],
+    [engineConfig.threadsPerFile, openTransferWindowForTask, resolveAndPrepareCategoryDir],
   );
 
   const handleQueueBatchUrls = useCallback(
     async (urls: string[]) => {
-      for (const u of urls) {
-        try {
-          await handleProbeAndAdd(u, engineConfig.threadsPerFile, undefined, undefined, undefined, false);
-        } catch {
-          // Continue remaining URLs
-        }
+      const threads = Math.max(4, Math.min(24, engineConfig.threadsPerFile));
+      const baseTs = Date.now();
+      const queued: DownloadTask[] = [];
+      for (let idx = 0; idx < urls.length; idx++) {
+        const u = urls[idx];
+        const isMedia = isKnownMediaSite(u);
+        const taskId = `${isMedia ? "media" : "dl"}_${baseTs}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+        const rawSeg = u.split("/").pop()?.split("?")[0] || (isMedia ? "video.mp4" : "download");
+        const cleanName = cleanDownloadName(rawSeg, 90);
+        const ext = cleanName.split(".").pop()?.toLowerCase() ?? "";
+        const category = isMedia
+          ? "videos"
+          : categories.find((c) => c.extensions.includes(ext))?.id || "other";
+        const resolvedDir = await resolveAndPrepareCategoryDir(category, undefined, true);
+        queued.push({
+          id: taskId,
+          url: u,
+          fileName: cleanName,
+          category,
+          mimeType: isMedia ? "video/mp4" : "application/octet-stream",
+          totalBytes: 0,
+          downloadedBytes: 0,
+          speedBps: 0,
+          status: "queued",
+          threads,
+          supportsRanges: true,
+          savePath: `${resolvedDir}\\${cleanName}`,
+          segmentProgress: Array.from({ length: threads }, () => 0),
+          addedAt: new Date().toLocaleTimeString(),
+          mediaQuality: isMedia ? "best" : undefined,
+        });
+      }
+      if (queued.length > 0) {
+        setTasks((prev) => [...queued, ...prev]);
+        setSelectedTaskIds([queued[0].id]);
       }
     },
-    [handleProbeAndAdd, engineConfig.threadsPerFile],
+    [categories, engineConfig.threadsPerFile, resolveAndPrepareCategoryDir],
   );
 
   const handlePauseTask = useCallback(async (id: string) => {
-    if (id.startsWith("media_")) {
-      await downloadClient.stopMediaDownload(id);
-    } else {
-      await downloadClient.pauseDownload(id);
+    const existing = tasksRef.current.find((t) => t.id === id);
+    if (!existing || existing.status === "completed") return;
+    if (existing.status === "downloading") {
+      if (id.startsWith("media_")) {
+        await downloadClient.stopMediaDownload(id);
+      } else {
+        await downloadClient.pauseDownload(id);
+      }
     }
+    dispatchingIdsRef.current.delete(id);
     setTasks((prev) =>
       prev.map((t) =>
-        t.id === id ? { ...t, status: "paused", speedBps: 0 } : t,
+        t.id === id && t.status !== "completed"
+          ? { ...t, status: "paused", speedBps: 0 }
+          : t,
       ),
     );
   }, []);
 
+  const dispatchingIdsRef = useRef<Set<string>>(new Set());
+
   const handleResumeTask = useCallback(
-    async (id: string) => {
-      const target = tasks.find((t) => t.id === id);
+    async (id: string, overrideTarget?: DownloadTask) => {
+      const target = overrideTarget ?? tasksRef.current.find((t) => t.id === id);
       if (!target) return;
-      const resolvedDir = await resolveAndPrepareCategoryDir(
-        target.category,
-        undefined,
-        true,
-      );
-      setTasks((prev) =>
-        prev.map((t) =>
-          t.id === id ? { ...t, status: "downloading", error: undefined } : t,
-        ),
-      );
-      if (target.id.startsWith("media_")) {
-        const cleanTitle = cleanDownloadName(
-          target.fileName.replace(/\.[^.]+$/, ""),
-          90,
-        );
-        await downloadClient.startMediaDownload({
-          taskId: target.id,
-          url: target.url,
-          title: cleanTitle,
-          quality: target.mediaQuality || "best",
-          downloadDir: resolvedDir,
-          organizeByCategory: false,
-          threads: Math.max(6, engineConfig.threadsPerFile),
-        });
+      if (!overrideTarget && (target.status === "completed" || target.status === "downloading")) {
         return;
       }
-      await downloadClient.startDownload({
-        taskId: target.id,
-        url: target.url,
-        fileName: target.fileName,
-        downloadDir: resolvedDir,
-        threads: target.threads,
-        organizeByCategory: false,
-        skipExistingFiles: engineConfig.skipExistingFiles,
-      });
+
+      const maxConcurrent = Math.max(1, Math.min(3, engineConfig.maxConcurrentDownloads || 3));
+      if (!overrideTarget) {
+        const activeCount = tasksRef.current.filter(
+          (t) => t.id !== id && t.status === "downloading",
+        ).length;
+        const dispatchingCount = Array.from(dispatchingIdsRef.current).filter(
+          (dId) => dId !== id,
+        ).length;
+        if (activeCount + dispatchingCount >= maxConcurrent) {
+          setTasks((prev) =>
+            prev.map((t) =>
+              t.id === id && t.status !== "completed"
+                ? { ...t, status: "queued", error: undefined }
+                : t,
+            ),
+          );
+          return;
+        }
+        dispatchingIdsRef.current.add(id);
+      }
+
+      try {
+        const resolvedDir = await resolveAndPrepareCategoryDir(
+          target.category,
+          undefined,
+          true,
+        );
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === id ? { ...t, status: "downloading", error: undefined } : t,
+          ),
+        );
+        dispatchingIdsRef.current.delete(id);
+        if (target.id.startsWith("media_")) {
+          const cleanTitle = cleanDownloadName(
+            target.fileName.replace(/\.[^.]+$/, ""),
+            90,
+          );
+          await downloadClient.startMediaDownload({
+            taskId: target.id,
+            url: target.url,
+            title: cleanTitle,
+            quality: target.mediaQuality || "best",
+            downloadDir: resolvedDir,
+            organizeByCategory: false,
+            threads: Math.max(6, engineConfig.threadsPerFile),
+            referrer: target.referrer,
+          });
+          return;
+        }
+        await downloadClient.startDownload({
+          taskId: target.id,
+          url: target.url,
+          fileName: target.fileName,
+          downloadDir: resolvedDir,
+          threads: target.threads,
+          organizeByCategory: false,
+          skipExistingFiles: engineConfig.skipExistingFiles,
+        });
+      } finally {
+        dispatchingIdsRef.current.delete(id);
+      }
     },
-    [tasks, engineConfig, resolveAndPrepareCategoryDir],
+    [engineConfig, resolveAndPrepareCategoryDir],
   );
+
+  // Respect maxConcurrentDownloads (1-3 max) strictly across active + dispatching tasks
+  useEffect(() => {
+    if (!isMainWindow || !isTauri) return;
+    const activeIds = new Set(
+      tasks.filter((t) => t.status === "downloading").map((t) => t.id),
+    );
+    for (const id of Array.from(dispatchingIdsRef.current)) {
+      const found = tasks.find((t) => t.id === id);
+      if (!found || found.status !== "queued" || activeIds.has(id)) {
+        dispatchingIdsRef.current.delete(id);
+      }
+    }
+    const maxConcurrent = Math.max(1, Math.min(3, engineConfig.maxConcurrentDownloads || 3));
+    const inFlightCount = activeIds.size + dispatchingIdsRef.current.size;
+    const slots = maxConcurrent - inFlightCount;
+    if (slots <= 0) return;
+
+    const toStart = tasks
+      .filter((t) => t.status === "queued" && !dispatchingIdsRef.current.has(t.id))
+      .slice(0, slots);
+
+    for (const t of toStart) {
+      dispatchingIdsRef.current.add(t.id);
+      void handleResumeTask(t.id, t).catch(() => {
+        dispatchingIdsRef.current.delete(t.id);
+      });
+    }
+  }, [tasks, engineConfig.maxConcurrentDownloads, handleResumeTask, isMainWindow, isTauri]);
 
   const handleRemoveTask = useCallback((id: string) => {
     setDeleteConfirmIds([id]);
@@ -1164,14 +1305,18 @@ export default function App() {
     [handlePauseTask],
   );
 
-  const handleResumeTasks = useCallback(
-    async (ids: string[]) => {
-      for (const id of ids) {
-        await handleResumeTask(id);
-      }
-    },
-    [handleResumeTask],
-  );
+  // Enqueue selected resumable tasks so Ctrl+A -> Resume respects the 1-3 concurrent download queue
+  const handleResumeTasks = useCallback(async (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    setTasks((prev) =>
+      prev.map((t) =>
+        idSet.has(t.id) && (t.status === "paused" || t.status === "failed")
+          ? { ...t, status: "queued", error: undefined }
+          : t,
+      ),
+    );
+  }, []);
 
   const handleRemoveTasks = useCallback((ids: string[]) => {
     if (ids.length > 0) {
@@ -1266,10 +1411,20 @@ export default function App() {
 
   const handleRedownloadTasks = useCallback(
     async (ids: string[]) => {
+      if (ids.length === 0) return;
       const idSet = new Set(ids);
       for (const id of ids) {
         completedNotifiedIdsRef.current.delete(id);
+        const existing = tasksRef.current.find((t) => t.id === id);
+        if (existing?.status === "downloading") {
+          await handlePauseTask(id);
+        }
       }
+      setSpeedHistory((prev) => {
+        const next = { ...prev };
+        for (const id of ids) next[id] = [0];
+        return next;
+      });
       setTasks((prev) =>
         prev.map((t) =>
           idSet.has(t.id)
@@ -1277,23 +1432,15 @@ export default function App() {
                 ...t,
                 downloadedBytes: 0,
                 speedBps: 0,
-                status: "downloading",
+                status: "queued",
                 segmentProgress: t.segmentProgress.map(() => 0),
                 error: undefined,
               }
             : t,
         ),
       );
-      setSpeedHistory((prev) => {
-        const next = { ...prev };
-        for (const id of ids) next[id] = [0];
-        return next;
-      });
-      for (const id of ids) {
-        await handleResumeTask(id);
-      }
     },
-    [handleResumeTask],
+    [handlePauseTask],
   );
 
   const handleRenameTask = useCallback(
@@ -1438,13 +1585,15 @@ export default function App() {
       if (!isTauri) return undefined;
       const threads = Math.max(4, Math.min(24, engineConfig.threadsPerFile));
       const isMedia = Boolean(pending.isMedia);
-      const isAudio = pending.quality === "mp3" || pending.quality === "m4a";
+      const cleanName = cleanDownloadName(pending.fileName, 90);
+      const ext = cleanName.split(".").pop()?.toLowerCase() ?? "";
+      const isAudioExt = ["mp3", "m4a", "wav", "flac", "ogg", "opus", "aac"].includes(ext);
+      const isAudio =
+        pending.quality === "mp3" || pending.quality === "m4a" || isAudioExt;
       const taskId = isMedia
         ? `media_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
         : `dl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
-      const cleanName = cleanDownloadName(pending.fileName, 90);
-      const ext = cleanName.split(".").pop()?.toLowerCase() ?? "";
       const category =
         pending.category ||
         (isAudio ? "rhythm" : isMedia ? "videos" : undefined) ||
@@ -1492,6 +1641,7 @@ export default function App() {
         segmentProgress: Array.from({ length: threads }, () => 0),
         addedAt: new Date().toLocaleTimeString(),
         mediaQuality: pending.quality,
+        referrer: pending.referrer,
       };
 
       prefetchMapRef.current[taskId] = {
@@ -1512,6 +1662,7 @@ export default function App() {
             downloadDir: resolvedDir,
             organizeByCategory: false,
             threads,
+            referrer: pending.referrer,
           });
         } else {
           savePath = await downloadClient.startDownload({
@@ -1545,8 +1696,11 @@ export default function App() {
         if (payload.prefetchTaskId) {
           await cancelPrefetchTask(payload.prefetchTaskId);
         }
+        const nameExt = cleanName.split(".").pop()?.toLowerCase() ?? "";
         const isAudio =
-          payload.quality === "mp3" || payload.quality === "m4a";
+          payload.quality === "mp3" ||
+          payload.quality === "m4a" ||
+          ["mp3", "m4a", "wav", "flac", "ogg", "opus", "aac"].includes(nameExt);
         const taskId = payload.isMedia
           ? `media_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
           : `dl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -1563,7 +1717,7 @@ export default function App() {
           totalBytes: payload.sizeBytes ?? 0,
           downloadedBytes: 0,
           speedBps: 0,
-          status: "queued",
+          status: "paused",
           threads,
           supportsRanges: true,
           savePath: payload.customDir
@@ -1572,6 +1726,7 @@ export default function App() {
           segmentProgress: Array.from({ length: threads }, () => 0),
           addedAt: new Date().toLocaleTimeString(),
           mediaQuality: payload.quality,
+          referrer: payload.referrer,
         };
         setTasks((prev) => [queuedTask, ...prev]);
         setSelectedTaskIds([taskId]);
@@ -1656,10 +1811,19 @@ export default function App() {
       }
 
       if (payload.isMedia) {
+        const nameExt = cleanName.split(".").pop()?.toLowerCase() ?? "";
+        const isAudioExt = ["mp3", "m4a", "wav", "flac", "ogg", "opus", "aac"].includes(nameExt);
         const isAudio =
-          payload.quality === "mp3" || payload.quality === "m4a";
-        const ext = isAudio ? payload.quality || "mp3" : "mp4";
+          payload.quality === "mp3" || payload.quality === "m4a" || isAudioExt;
+        const ext =
+          payload.quality === "mp3" || payload.quality === "m4a"
+            ? payload.quality
+            : isAudioExt
+              ? nameExt
+              : "mp4";
         const stem = cleanDownloadName(cleanName.replace(/\.[^.]+$/, ""), 90);
+        const resolvedQuality =
+          payload.quality || (ext === "m4a" ? "m4a" : isAudio ? "mp3" : "best");
         const targetCategory = payload.category || (isAudio ? "rhythm" : "videos");
         const resolvedDir = await resolveAndPrepareCategoryDir(
           targetCategory,
@@ -1682,7 +1846,8 @@ export default function App() {
           savePath: "",
           segmentProgress: Array.from({ length: threads }, () => 0),
           addedAt: new Date().toLocaleTimeString(),
-          mediaQuality: payload.quality || "best",
+          mediaQuality: resolvedQuality,
+          referrer: payload.referrer,
         };
         setTasks((prev) => [newTask, ...prev]);
         setSelectedTaskIds([taskId]);
@@ -1692,10 +1857,11 @@ export default function App() {
           taskId,
           url: payload.url,
           title: stem,
-          quality: payload.quality || "best",
+          quality: resolvedQuality,
           downloadDir: resolvedDir,
           organizeByCategory: false,
           threads,
+          referrer: payload.referrer,
         });
         setTasks((prev) =>
           prev.map((t) => (t.id === taskId ? { ...t, savePath } : t)),
@@ -1793,8 +1959,18 @@ export default function App() {
         const h = mainActionHandlersRef.current;
 
         if (url && mode === "confirm_download") {
-          const isAudio = quality === "mp3" || quality === "m4a";
-          const ext = isAudio ? quality : isMedia ? "mp4" : "";
+          const isAudio =
+            quality === "mp3" ||
+            quality === "m4a" ||
+            /\.(mp3|m4a|wav|flac|ogg|opus|aac)$/i.test(fileName || "");
+          const ext =
+            quality === "mp3" || quality === "m4a"
+              ? quality
+              : isAudio
+                ? (fileName?.split(".").pop()?.toLowerCase() || "mp3")
+                : isMedia
+                  ? "mp4"
+                  : "";
           const rawBase = fileName || title || url.split("/").pop()?.split("?")[0] || "download";
           const resolvedName =
             ext && !rawBase.toLowerCase().endsWith(`.${ext}`)
@@ -2011,10 +2187,14 @@ export default function App() {
   };
 
   const handleUpdateEngineConfig = (next: DownloadEngineConfig) => {
-    setEngineConfig(next);
-    void downloadClient.saveEngineConfig(next);
+    const clamped: DownloadEngineConfig = {
+      ...next,
+      maxConcurrentDownloads: Math.max(1, Math.min(3, next.maxConcurrentDownloads || 3)),
+    };
+    setEngineConfig(clamped);
+    void downloadClient.saveEngineConfig(clamped);
     if (isTauri) {
-      void emit("engine://updated", next);
+      void emit("engine://updated", clamped);
     }
   };
 
@@ -2075,14 +2255,19 @@ export default function App() {
     for (const t of tasks) {
       if (t.status === "downloading") void handlePauseTask(t.id);
     }
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.status === "queued" ? { ...t, status: "paused", speedBps: 0 } : t,
+      ),
+    );
   };
 
   const handleResumeAll = () => {
-    for (const t of tasks) {
-      if (t.status === "paused" || t.status === "queued") {
-        void handleResumeTask(t.id);
-      }
-    }
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.status === "paused" ? { ...t, status: "queued", error: undefined } : t,
+      ),
+    );
   };
 
   const handleClearCompleted = () => {
@@ -2330,13 +2515,15 @@ export default function App() {
   if (windowLabel === "options") {
     return (
       <SubWindowShell title="Thread Link Options" icon={<SettingsIcon />} padding={0}>
-        <SettingsView
-          settings={settings}
-          engineConfig={engineConfig}
-          onUpdateSettings={handleUpdateSettings}
-          onUpdateEngineConfig={handleUpdateEngineConfig}
-          onBrowseDownloadDir={() => void handleBrowseDownloadDir()}
-        />
+        <Suspense fallback={null}>
+          <SettingsView
+            settings={settings}
+            engineConfig={engineConfig}
+            onUpdateSettings={handleUpdateSettings}
+            onUpdateEngineConfig={handleUpdateEngineConfig}
+            onBrowseDownloadDir={() => void handleBrowseDownloadDir()}
+          />
+        </Suspense>
       </SubWindowShell>
     );
   }
@@ -2344,12 +2531,14 @@ export default function App() {
   if (windowLabel === "add-url") {
     return (
       <SubWindowShell title="Add New Download" icon={<DownloadIcon />} padding={16}>
-        <AddUrlForm
-          downloadDir={engineConfig.downloadDir}
-          categories={categories}
-          onCancel={() => void getCurrentWindow().close()}
-          onSubmitUrl={handleSmartUrlSubmit}
-        />
+        <Suspense fallback={null}>
+          <AddUrlForm
+            downloadDir={engineConfig.downloadDir}
+            categories={categories}
+            onCancel={() => void getCurrentWindow().close()}
+            onSubmitUrl={handleSmartUrlSubmit}
+          />
+        </Suspense>
       </SubWindowShell>
     );
   }
@@ -2362,32 +2551,34 @@ export default function App() {
         padding={14}
       >
         {mediaModalResult ? (
-          <MediaDownloadPanel
-            result={mediaModalResult}
-            loading={mediaSwitching}
-            onClose={() => void getCurrentWindow().close()}
-            onSwitchScope={async (singleOnly) => {
-              setMediaSwitching(true);
-              try {
-                const next = await downloadClient.indexMediaUrl(
-                  mediaModalResult.sourceUrl,
-                  singleOnly,
-                );
-                window.localStorage.setItem(
-                  STORAGE_KEYS.pendingMedia,
-                  JSON.stringify(next),
-                );
-                setMediaModalResult(next);
-              } finally {
-                setMediaSwitching(false);
-              }
-            }}
-            onDownload={async (entries, quality) => {
-              await emit("action://queue-media", { entries, quality });
-              void downloadClient.closeSubwindow("media-picker");
-              void downloadClient.closeSubwindow("add-url");
-            }}
-          />
+          <Suspense fallback={null}>
+            <MediaDownloadPanel
+              result={mediaModalResult}
+              loading={mediaSwitching}
+              onClose={() => void getCurrentWindow().close()}
+              onSwitchScope={async (singleOnly) => {
+                setMediaSwitching(true);
+                try {
+                  const next = await downloadClient.indexMediaUrl(
+                    mediaModalResult.sourceUrl,
+                    singleOnly,
+                  );
+                  window.localStorage.setItem(
+                    STORAGE_KEYS.pendingMedia,
+                    JSON.stringify(next),
+                  );
+                  setMediaModalResult(next);
+                } finally {
+                  setMediaSwitching(false);
+                }
+              }}
+              onDownload={async (entries, quality) => {
+                await emit("action://queue-media", { entries, quality });
+                void downloadClient.closeSubwindow("media-picker");
+                void downloadClient.closeSubwindow("add-url");
+              }}
+            />
+          </Suspense>
         ) : (
           <div style={{ padding: 20, color: "var(--on-surface-variant)" }}>
             Loading media details...
@@ -2412,25 +2603,27 @@ export default function App() {
         }}
       >
         {confirmPayload ? (
-          <ConfirmDownloadView
-            pending={confirmPayload}
-            downloadDir={engineConfig.downloadDir}
-            categories={categories}
-            onCancel={() => {
-              void emit("action://cancel-confirm", {
-                prefetchTaskId: confirmPayload.prefetchTaskId,
-              });
-              void downloadClient.closeSubwindow("confirm-download");
-            }}
-            onConfirm={async (payload) => {
-              await emit("action://confirm-download", payload);
-              // When starting immediately, Rust closes confirm-download right AFTER Live Transfer is revealed
-              // so Windows never switches focus back to the background main window over Chrome.
-              if (!payload.startImmediately) {
+          <Suspense fallback={null}>
+            <ConfirmDownloadView
+              pending={confirmPayload}
+              downloadDir={engineConfig.downloadDir}
+              categories={categories}
+              onCancel={() => {
+                void emit("action://cancel-confirm", {
+                  prefetchTaskId: confirmPayload.prefetchTaskId,
+                });
                 void downloadClient.closeSubwindow("confirm-download");
-              }
-            }}
-          />
+              }}
+              onConfirm={async (payload) => {
+                await emit("action://confirm-download", payload);
+                // When starting immediately, Rust closes confirm-download right AFTER Live Transfer is revealed
+                // so Windows never switches focus back to the background main window over Chrome.
+                if (!payload.startImmediately) {
+                  void downloadClient.closeSubwindow("confirm-download");
+                }
+              }}
+            />
+          </Suspense>
         ) : (
           <div style={{ padding: 20, color: "var(--on-surface-variant)" }}>
             Loading download info...
@@ -2448,13 +2641,15 @@ export default function App() {
         padding={16}
       >
         {completedNotice ? (
-          <DownloadCompleteView
-            notice={completedNotice}
-            onClose={() => void downloadClient.closeSubwindow("download-complete")}
-            onMovedPath={async (taskId, newPath) => {
-              await emit("action://task-moved", { taskId, newPath });
-            }}
-          />
+          <Suspense fallback={null}>
+            <DownloadCompleteView
+              notice={completedNotice}
+              onClose={() => void downloadClient.closeSubwindow("download-complete")}
+              onMovedPath={async (taskId, newPath) => {
+                await emit("action://task-moved", { taskId, newPath });
+              }}
+            />
+          </Suspense>
         ) : (
           <div style={{ padding: 20, color: "var(--on-surface-variant)" }}>
             Loading completed download...
@@ -2467,12 +2662,14 @@ export default function App() {
   if (windowLabel === "batch") {
     return (
       <SubWindowShell title="Batch Grabber" icon={<PasteIcon />} padding={14}>
-        <BatchGrabberView
-          onQueueUrls={async (urls) => {
-            await emit("action://queue-batch", { urls });
-            void getCurrentWindow().close();
-          }}
-        />
+        <Suspense fallback={null}>
+          <BatchGrabberView
+            onQueueUrls={async (urls) => {
+              await emit("action://queue-batch", { urls });
+              void getCurrentWindow().close();
+            }}
+          />
+        </Suspense>
       </SubWindowShell>
     );
   }
@@ -2484,7 +2681,9 @@ export default function App() {
         icon={<ExternalLinkIcon />}
         padding={14}
       >
-        <DevicesView engineConfig={engineConfig} />
+        <Suspense fallback={null}>
+          <DevicesView engineConfig={engineConfig} />
+        </Suspense>
       </SubWindowShell>
     );
   }
@@ -2496,7 +2695,9 @@ export default function App() {
         icon={<PuzzlePieceRegular />}
         padding={0}
       >
-        <PluginsView />
+        <Suspense fallback={null}>
+          <PluginsView />
+        </Suspense>
       </SubWindowShell>
     );
   }
@@ -2508,11 +2709,13 @@ export default function App() {
         icon={<SettingsIcon />}
         padding={14}
       >
-        <CustomizeToolbarView
-          prefs={toolbarPrefs}
-          onChange={handleUpdateToolbarPrefs}
-          onClose={() => void getCurrentWindow().close()}
-        />
+        <Suspense fallback={null}>
+          <CustomizeToolbarView
+            prefs={toolbarPrefs}
+            onChange={handleUpdateToolbarPrefs}
+            onClose={() => void getCurrentWindow().close()}
+          />
+        </Suspense>
       </SubWindowShell>
     );
   }
@@ -2524,10 +2727,12 @@ export default function App() {
         icon={<ArrowSyncRegular />}
         padding={16}
       >
-        <UpdateCheckView
-          betaEnabled={settings.betaUpdates !== false}
-          onClose={() => void downloadClient.closeSubwindow("update-check")}
-        />
+        <Suspense fallback={null}>
+          <UpdateCheckView
+            betaEnabled={settings.betaUpdates !== false}
+            onClose={() => void downloadClient.closeSubwindow("update-check")}
+          />
+        </Suspense>
       </SubWindowShell>
     );
   }
@@ -2540,25 +2745,27 @@ export default function App() {
         padding={14}
       >
         {detailsTask ? (
-          <DownloadDetailsPanel
-            task={detailsTask}
-            speedHistory={speedHistory[detailsTask.id] ?? []}
-            onClose={() => void getCurrentWindow().close()}
-            onMinimizeToManager={() =>
-              void downloadClient.minimizeToManager("details")
-            }
-            onPause={async (id) => {
-              await emit("action://pause-task", id);
-            }}
-            onResume={async (id) => {
-              await emit("action://resume-task", id);
-            }}
-            onRemove={(id) => {
-              void emit("action://remove-task", id);
-            }}
-            onOpenFolder={(p) => downloadClient.openFolderPath(p)}
-            onOpenFile={(p) => downloadClient.openFilePath(p)}
-          />
+          <Suspense fallback={null}>
+            <DownloadDetailsPanel
+              task={detailsTask}
+              speedHistory={speedHistory[detailsTask.id] ?? []}
+              onClose={() => void getCurrentWindow().close()}
+              onMinimizeToManager={() =>
+                void downloadClient.minimizeToManager("details")
+              }
+              onPause={async (id) => {
+                await emit("action://pause-task", id);
+              }}
+              onResume={async (id) => {
+                await emit("action://resume-task", id);
+              }}
+              onRemove={(id) => {
+                void emit("action://remove-task", id);
+              }}
+              onOpenFolder={(p) => downloadClient.openFolderPath(p)}
+              onOpenFile={(p) => downloadClient.openFilePath(p)}
+            />
+          </Suspense>
         ) : (
           <div style={{ padding: 20, color: "var(--on-surface-variant)" }}>
             Download task not found.
@@ -2875,90 +3082,25 @@ export default function App() {
           )}
 
           {activeNav === "batch" && (
-            <BatchGrabberView onQueueUrls={handleQueueBatchUrls} />
+            <Suspense fallback={null}>
+              <BatchGrabberView onQueueUrls={handleQueueBatchUrls} />
+            </Suspense>
           )}
 
           {activeNav === "devices" && (
-            <DevicesView engineConfig={engineConfig} />
+            <Suspense fallback={null}>
+              <DevicesView engineConfig={engineConfig} />
+            </Suspense>
           )}
 
-          {activeNav === "plugins" && <PluginsView />}
+          {activeNav === "plugins" && (
+            <Suspense fallback={null}>
+              <PluginsView />
+            </Suspense>
+          )}
 
           {activeNav === "settings" && (
-            <SettingsView
-              settings={settings}
-              engineConfig={engineConfig}
-              onUpdateSettings={handleUpdateSettings}
-              onUpdateEngineConfig={handleUpdateEngineConfig}
-              onBrowseDownloadDir={() => void handleBrowseDownloadDir()}
-            />
-          )}
-        </main>
-      </div>
-
-      {/* Browser-preview fallback modals */}
-      <AddUrlModal
-        open={addUrlOpen}
-        downloadDir={engineConfig.downloadDir}
-        categories={categories}
-        onClose={() => setAddUrlOpen(false)}
-        onSubmitUrl={handleSmartUrlSubmit}
-      />
-
-      <MediaDownloadModal
-        open={!isTauri && mediaModalResult !== null}
-        result={mediaModalResult}
-        loading={mediaSwitching}
-        onClose={() => setMediaModalResult(null)}
-        onSwitchScope={async (singleOnly) => {
-          if (!mediaModalResult) return;
-          setMediaSwitching(true);
-          try {
-            setMediaModalResult(
-              await downloadClient.indexMediaUrl(
-                mediaModalResult.sourceUrl,
-                singleOnly,
-              ),
-            );
-          } finally {
-            setMediaSwitching(false);
-          }
-        }}
-        onDownload={handleQueueMediaEntries}
-      />
-
-      <DownloadDetailsModal
-        task={!isTauri ? detailsTask : null}
-        speedHistory={detailsTask ? speedHistory[detailsTask.id] ?? [] : []}
-        onClose={() => setDetailsTaskId(null)}
-        onPause={handlePauseTask}
-        onResume={handleResumeTask}
-        onRemove={handleRemoveTask}
-        onOpenFolder={(p) => downloadClient.openFolderPath(p)}
-      />
-
-      <DeleteConfirmModal
-        tasks={tasks.filter((t) => deleteConfirmIds.includes(t.id))}
-        onCancel={() => setDeleteConfirmIds([])}
-        onConfirm={executeConfirmedDelete}
-      />
-
-      {optionsModalOpen && (
-        <div
-          className="tl-modal-backdrop"
-          onMouseDown={() => setOptionsModalOpen(false)}
-        >
-          <div
-            className="tl-idmdlg fluent-card"
-            style={{
-              width: 760,
-              maxHeight: "82vh",
-              display: "flex",
-              flexDirection: "column",
-            }}
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: 14 }}>
+            <Suspense fallback={null}>
               <SettingsView
                 settings={settings}
                 engineConfig={engineConfig}
@@ -2966,10 +3108,87 @@ export default function App() {
                 onUpdateEngineConfig={handleUpdateEngineConfig}
                 onBrowseDownloadDir={() => void handleBrowseDownloadDir()}
               />
+            </Suspense>
+          )}
+        </main>
+      </div>
+
+      <Suspense fallback={null}>
+        {/* Browser-preview fallback modals */}
+        <AddUrlModal
+          open={addUrlOpen}
+          downloadDir={engineConfig.downloadDir}
+          categories={categories}
+          onClose={() => setAddUrlOpen(false)}
+          onSubmitUrl={handleSmartUrlSubmit}
+        />
+
+        <MediaDownloadModal
+          open={!isTauri && mediaModalResult !== null}
+          result={mediaModalResult}
+          loading={mediaSwitching}
+          onClose={() => setMediaModalResult(null)}
+          onSwitchScope={async (singleOnly) => {
+            if (!mediaModalResult) return;
+            setMediaSwitching(true);
+            try {
+              setMediaModalResult(
+                await downloadClient.indexMediaUrl(
+                  mediaModalResult.sourceUrl,
+                  singleOnly,
+                ),
+              );
+            } finally {
+              setMediaSwitching(false);
+            }
+          }}
+          onDownload={handleQueueMediaEntries}
+        />
+
+        <DownloadDetailsModal
+          task={!isTauri ? detailsTask : null}
+          speedHistory={detailsTask ? speedHistory[detailsTask.id] ?? [] : []}
+          onClose={() => setDetailsTaskId(null)}
+          onPause={handlePauseTask}
+          onResume={handleResumeTask}
+          onRemove={handleRemoveTask}
+          onOpenFolder={(p) => downloadClient.openFolderPath(p)}
+        />
+
+        <DeleteConfirmModal
+          tasks={tasks.filter((t) => deleteConfirmIds.includes(t.id))}
+          onCancel={() => setDeleteConfirmIds([])}
+          onConfirm={executeConfirmedDelete}
+        />
+
+        {optionsModalOpen && (
+          <div
+            className="tl-modal-backdrop"
+            onMouseDown={() => setOptionsModalOpen(false)}
+          >
+            <div
+              className="tl-idmdlg fluent-card"
+              style={{
+                width: 760,
+                maxHeight: "82vh",
+                display: "flex",
+                flexDirection: "column",
+              }}
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: 14 }}>
+                <SettingsView
+                  settings={settings}
+                  engineConfig={engineConfig}
+                  onUpdateSettings={handleUpdateSettings}
+                  onUpdateEngineConfig={handleUpdateEngineConfig}
+                  onBrowseDownloadDir={() => void handleBrowseDownloadDir()}
+                />
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Suspense>
 
       {categoryMenu && (() => {
         const catIdx = categories.findIndex((c) => c.id === categoryMenu.cat.id);
@@ -3157,62 +3376,56 @@ export default function App() {
         </div>
       )}
 
-      {availableUpdate && !folderNotice && (
-        <div className="tl-folder-toast" role="status" aria-live="polite">
-          <div className="tl-folder-toast-ico" aria-hidden="true">
-            <ArrowSyncRegular />
-          </div>
-          <div className="tl-folder-toast-body">
-            <div className="tl-folder-toast-title">
-              Update Available: {availableUpdate.tagName}
-            </div>
-            <div className="tl-folder-toast-detail">
-              {availableUpdate.releaseName}
-            </div>
-          </div>
-          <div className="tl-folder-toast-actions">
-            <button
-              type="button"
-              className="tl-folder-toast-btn"
-              onClick={() => {
-                setAvailableUpdate(null);
-                if (isTauri) {
-                  void downloadClient.openSubwindow({
-                    label: "update-check",
-                    title: "Software Update",
-                    width: 440,
-                    height: 290,
-                    minWidth: 400,
-                    minHeight: 240,
-                    resizable: false,
-                  });
-                } else {
-                  window.localStorage.setItem("threadlink_options_tab", "about");
-                  setOptionsModalOpen(true);
-                }
-              }}
-            >
-              Update Now
-            </button>
-            <button
-              type="button"
-              className="tl-folder-toast-close"
-              aria-label="Dismiss update notification"
-              onClick={() => setAvailableUpdate(null)}
-            >
-              <DismissRegular />
-            </button>
+      {availableUpdate && !postUpdateNotice && (
+        <div
+          className="tl-modal-backdrop"
+          onMouseDown={() => setAvailableUpdate(null)}
+        >
+          <div
+            className="tl-idmdlg fluent-card"
+            style={{ width: 480, maxWidth: "92vw", padding: 16 }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <Suspense fallback={null}>
+              <UpdateCheckView
+                betaEnabled={settings.betaUpdates !== false}
+                initialInfo={availableUpdate}
+                onClose={() => setAvailableUpdate(null)}
+              />
+            </Suspense>
           </div>
         </div>
       )}
 
-      <CategoryModal
-        open={categoryModalState.open}
-        initialCategory={categoryModalState.editing}
-        defaultDownloadDir={engineConfig.downloadDir}
-        onClose={() => setCategoryModalState({ open: false, editing: null })}
-        onSave={handleSaveCategory}
-      />
+      <Suspense fallback={null}>
+        <PostUpdateModal
+          notice={postUpdateNotice}
+          onOpenExtensions={() => {
+            if (isTauri) {
+              void downloadClient.openSubwindow({
+                label: "devices",
+                title: "Browser Extensions",
+                width: 580,
+                height: 410,
+                minWidth: 500,
+                minHeight: 360,
+                resizable: false,
+              });
+            } else {
+              navigateTo("devices");
+            }
+          }}
+          onClose={() => setPostUpdateNotice(null)}
+        />
+
+        <CategoryModal
+          open={categoryModalState.open}
+          initialCategory={categoryModalState.editing}
+          defaultDownloadDir={engineConfig.downloadDir}
+          onClose={() => setCategoryModalState({ open: false, editing: null })}
+          onSave={handleSaveCategory}
+        />
+      </Suspense>
     </div>
   );
 }

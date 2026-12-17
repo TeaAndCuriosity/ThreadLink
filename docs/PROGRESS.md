@@ -4,9 +4,9 @@
 +-----------------------------------------------------------------------------+
 |  STATUS SUMMARY                                                             |
 |  Desktop Core   : Ready (HTTP Range Engine + Native Win32 Integration)      |
-|  Extensions     : Extension/chrome-extension & Extension/firefox-extension  |
+|  Extensions     : extension/chrome-extension & extension/firefox-extension  |
 |  Extensibility  : Plugins Host (plugins.rs) & Icon Packs (icon_packs.rs)    |
-|  Documentation  : Documents/ROADMAP.md, Documents/PROGRESS.md, docs/        |
+|  Documentation  : docs/ROADMAP.md, docs/PROGRESS.md, docs/                  |
 +-----------------------------------------------------------------------------+
 ```
 
@@ -28,8 +28,8 @@
   - Custom Windows font picker, `[ MB/s | Mbps ]` speed unit toggle, toolbar icon/label configurator, and `.zip`/`.json` icon pack foundation (`src-tauri/src/icon_packs.rs`)
 - `[DONE]` Plugins Host (`src-tauri/src/plugins.rs`, `src/components/PluginsView.tsx`)
 
-### 2. Browser Extensions (`Extension/`)
-- `[DONE]` Moved packages cleanly into `Extension/chrome-extension/` and `Extension/firefox-extension/`.
+### 2. Browser Extensions (`extension/`)
+- `[DONE]` Moved packages cleanly into `extension/chrome-extension/` and `extension/firefox-extension/`.
 - `[DONE]` Direct 1-click floating Download prompt on HTML5 video and music players with no nested in-page dropdown menus.
 - `[DONE]` Desktop enable/disable controls synced over `http://127.0.0.1:47321/api/health`.
 

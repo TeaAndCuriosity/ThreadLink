@@ -108,22 +108,28 @@ pub fn get_extension_paths(app: AppHandle) -> ExtensionPaths {
     let find_dir = |name: &str| -> String {
         let mut candidates: Vec<PathBuf> = Vec::new();
         if let Ok(res_dir) = app.path().resource_dir() {
+            candidates.push(res_dir.join("extension").join(name));
+            candidates.push(res_dir.join("resources").join("extension").join(name));
             candidates.push(res_dir.join("Extension").join(name));
             candidates.push(res_dir.join("resources").join("Extension").join(name));
             candidates.push(res_dir.join(name));
         }
         if let Ok(exe) = std::env::current_exe() {
             if let Some(exe_dir) = exe.parent() {
+                candidates.push(exe_dir.join("extension").join(name));
                 candidates.push(exe_dir.join("Extension").join(name));
                 candidates.push(exe_dir.join(name));
                 if let Some(p1) = exe_dir.parent().and_then(|p| p.parent()).and_then(|p| p.parent()) {
+                    candidates.push(p1.join("extension").join(name));
                     candidates.push(p1.join("Extension").join(name));
                 }
             }
         }
         if let Ok(cwd) = std::env::current_dir() {
+            candidates.push(cwd.join("extension").join(name));
             candidates.push(cwd.join("Extension").join(name));
             if let Some(parent) = cwd.parent() {
+                candidates.push(parent.join("extension").join(name));
                 candidates.push(parent.join("Extension").join(name));
             }
         }
@@ -135,7 +141,7 @@ pub fn get_extension_paths(app: AppHandle) -> ExtensionPaths {
         candidates
             .into_iter()
             .next()
-            .unwrap_or_else(|| PathBuf::from("Extension").join(name))
+            .unwrap_or_else(|| PathBuf::from("extension").join(name))
             .to_string_lossy()
             .to_string()
     };

@@ -12,7 +12,7 @@ mod window_state;
 
 pub use paths::configure_portable_environment;
 use paths::get_runtime_info;
-use updater::{check_for_updates, download_and_install_update};
+use updater::{check_for_updates, consume_post_update_notice, download_and_install_update};
 
 use bridge::{
     get_bridge_browsers, get_extension_paths, set_bridge_browsers, spawn_bridge_server,
@@ -36,10 +36,11 @@ use plugins::{
 use serde::{Deserialize, Serialize};
 use settings::{
     load_engine_config, load_settings, save_engine_config, save_settings as persist_settings,
-    AppSettings, StoredEngineConfig,
+    AppSettings, StoredEngineConfig, ThemePreference,
 };
 use std::path::PathBuf;
 use tauri::menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+use tauri::window::Color;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 
@@ -61,17 +62,6 @@ fn save_settings(app: AppHandle, new_settings: AppSettings) -> Result<AppSetting
         let _ = win.set_always_on_top(new_settings.always_on_top);
     }
     Ok(new_settings)
-}
-
-#[tauri::command]
-fn set_always_on_top(app: AppHandle, enabled: bool) -> Result<(), String> {
-    let mut cfg = load_settings(&app);
-    cfg.always_on_top = enabled;
-    persist_settings(&app, &cfg)?;
-    if let Some(win) = app.get_webview_window("main") {
-        win.set_always_on_top(enabled).map_err(|e| e.to_string())?;
-    }
-    Ok(())
 }
 
 #[tauri::command]
@@ -288,6 +278,8 @@ async fn cleanup_task_temp(
             use std::os::windows::process::CommandExt;
             let _ = std::process::Command::new("taskkill")
                 .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
                 .creation_flags(0x0800_0000)
                 .status();
         }
@@ -366,6 +358,13 @@ async fn open_options_window(app: AppHandle) -> Result<(), String> {
     .await
 }
 
+fn theme_window_background(app: &AppHandle) -> Color {
+    match load_settings(app).theme {
+        ThemePreference::Dark => Color(32, 32, 32, 255),
+        ThemePreference::Light | ThemePreference::System => Color(243, 243, 243, 255),
+    }
+}
+
 #[tauri::command]
 async fn open_subwindow(
     app: AppHandle,
@@ -414,22 +413,38 @@ async fn open_subwindow(
         return Ok(());
     }
 
-    let win = WebviewWindowBuilder::new(&app, &label, WebviewUrl::default())
+    let saved_logical =
+        window_state::resolve_saved_subwindow_logical(&app, &label, min_width, min_height, resizable);
+
+    let (init_w, init_h) = saved_logical
+        .and_then(|(_, _, sz)| sz)
+        .unwrap_or((width, height));
+
+    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::default())
         .title(&title)
-        .inner_size(width, height)
+        .inner_size(init_w, init_h)
         .min_inner_size(min_width, min_height)
         .resizable(resizable)
         .decorations(false)
-        .visible(false)
-        .build()
-        .map_err(|e| e.to_string())?;
+        .background_color(theme_window_background(&app))
+        .visible(false);
 
-    window_state::position_subwindow(&app, &win, &label, min_width, min_height, resizable);
+    if let Some((sx, sy, _)) = saved_logical {
+        builder = builder.position(sx, sy);
+    }
 
-    // Fallback reveal in case WebView2 stalls before React emits reveal_current_window
+    let win = builder.build().map_err(|e| e.to_string())?;
+
+    if saved_logical.is_none() {
+        window_state::position_subwindow(&app, &win, &label, min_width, min_height, resizable);
+    }
+
+    // SubWindowShell calls `reveal_current_window` once React finishes mounting DOM + theme styles
+    // so subwindows never flash an empty white WebView2 screen before content renders.
+    // Safety net ensures the window still appears if initial script evaluation stalls.
     let fallback_win = win.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
         if !fallback_win.is_visible().unwrap_or(true) {
             let _ = fallback_win.show();
             let _ = fallback_win.set_focus();
@@ -787,6 +802,7 @@ pub fn run() {
             app.manage(BridgeBrowserState::load(app.handle()));
             let cfg = load_settings(app.handle());
             if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_background_color(Some(theme_window_background(app.handle())));
                 let _ = win.set_always_on_top(cfg.always_on_top);
                 window_state::restore_or_center_main(app.handle(), &win);
             }
@@ -846,7 +862,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             save_settings,
-            set_always_on_top,
             get_engine_config,
             save_engine_config_cmd,
             get_default_paths,
@@ -893,6 +908,7 @@ pub fn run() {
             stop_media_download,
             get_runtime_info,
             check_for_updates,
+            consume_post_update_notice,
             download_and_install_update,
             exit_application,
         ])

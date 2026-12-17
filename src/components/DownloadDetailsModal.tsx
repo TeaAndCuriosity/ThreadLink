@@ -19,6 +19,7 @@ import {
 } from "../utils/formatters";
 import { APP_CONFIG } from "../config/appConfig";
 import BrandLogo from "./BrandLogo";
+import ErrorBanner from "./ErrorBanner";
 import { CloseIcon, DownloadIcon } from "./WinIcons";
 
 interface DownloadDetailsPanelProps {
@@ -239,7 +240,11 @@ export function DownloadDetailsPanel({
             <span className="tm-header-stat-thin">
               {task.totalBytes > 0
                 ? `${formatBytes(task.downloadedBytes)} / ${formatBytes(task.totalBytes)}`
-                : "Pending"}
+                : task.status === "failed"
+                  ? "Failed"
+                  : task.status === "paused"
+                    ? "Paused"
+                    : "Pending"}
               {task.status === "downloading" ? ` · ${pct.toFixed(0)}%` : ""}
             </span>
           </div>
@@ -408,9 +413,7 @@ export function DownloadDetailsPanel({
               </button>
             )}
             {task.error && (
-              <span className="tm-footer-status" title={task.error}>
-                Error: {task.error}
-              </span>
+              <ErrorBanner message={task.error} compact />
             )}
           </div>
 

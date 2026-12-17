@@ -32,12 +32,12 @@ export default function SubWindowShell({
     if (!isTauri) return;
     const win = getCurrentWindow();
     win.isMaximized().then(setIsMaximized).catch(() => {});
-    const raf = requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        void downloadClient.revealWindow();
-      });
-    });
-    return () => cancelAnimationFrame(raf);
+    // Defer via setTimeout(0) instead of requestAnimationFrame because WebView2 pauses rAF
+    // on hidden HWNDs; once React commits the DOM and layout, reveal immediately.
+    const timer = window.setTimeout(() => {
+      void downloadClient.revealWindow();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [isTauri]);
 
   useEffect(() => {

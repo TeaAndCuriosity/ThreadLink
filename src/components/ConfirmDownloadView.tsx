@@ -32,6 +32,7 @@ export interface ConfirmedDownloadPayload {
   startImmediately: boolean;
   sizeBytes?: number;
   prefetchTaskId?: string;
+  referrer?: string;
 }
 
 const CATEGORY_DIRS_KEY = "threadlink_cat_dirs_v1";
@@ -88,10 +89,11 @@ export default function ConfirmDownloadView({
   const inferredCategory = useMemo(() => {
     if (pending.category) return pending.category;
     if (pending.quality === "mp3" || pending.quality === "m4a") return "rhythm";
-    if (pending.isMedia) return "videos";
     const ext = getExtensionFromName(initialCleanName);
     const matched = categories.find((c) => c.extensions.includes(ext));
-    return matched?.id ?? "other";
+    if (matched) return matched.id;
+    if (pending.isMedia) return "videos";
+    return "other";
   }, [pending.category, pending.quality, pending.isMedia, initialCleanName, categories]);
 
   const [fileName, setFileName] = useState(initialCleanName);
@@ -212,6 +214,7 @@ export default function ConfirmDownloadView({
         startImmediately,
         sizeBytes: sizeBytes > 0 ? sizeBytes : undefined,
         prefetchTaskId: pending.prefetchTaskId,
+        referrer: pending.referrer,
       });
     } finally {
       setBusy(false);

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — ThreadLink</title>
+    <link rel="icon" type="image/svg+xml" href="icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <nav class="site-nav">
+      <div class="nav-inner">
+        <a class="brand" href="index.html">
+          <img src="icon.svg" alt="" width="22" height="22" />
+          <span>ThreadLink</span>
+        </a>
+        <div class="nav-links">
+          <a href="index.html">Overview</a>
+          <a href="roadmap.html">Progress</a>
+          <a href="plugins.html">Plugins &amp; SDK</a>
+          <a href="privacy.html">Privacy</a>
+          <a href="support.html">Support</a>
+        </div>
+      </div>
+    </nav>
+
+    <main>
+      <header class="hero">
+        <div>
+          <h1>Privacy Policy</h1>
+          <p class="subtitle">
+            ThreadLink Desktop Application, Microsoft Store Edition, and Browser Extensions — Effective December 17, 2026.
+          </p>
+        </div>
+        <div class="actions">
+          <a class="btn" href="support.html">Support &amp; Terms</a>
+        </div>
+      </header>
+
+      <section>
+        <h2>1. Zero Telemetry &amp; No Data Collection</h2>
+        <div class="card">
+          <p class="item-desc">
+            ThreadLink does <strong>not</strong> collect, track, profile, sell, or transmit personal information, usage telemetry, analytics, or crash dumps to the developer (<code>TeaAndCuriosity</code> / <code>nishantkumrmishra</code>) or any third-party advertising network.
+          </p>
+        </div>
+      </section>
+
+      <section>
+        <h2>2. Local-Only Data Storage</h2>
+        <div class="card">
+          <p class="item-desc">
+            All download history entries, queue state, user preferences, window bounds, installed plugins, and custom icon packs remain strictly on your local Windows device inside <code>%AppData%\com.threadlink.app\</code> (or inside the local <code>./data/</code> folder when using Portable Edition). Downloaded files are written only to the destination folders you select (defaulting to your Windows <code>Downloads\ThreadLink\</code> directory).
+          </p>
+        </div>
+      </section>
+
+      <section>
+        <h2>3. Network Connections &amp; Permissions</h2>
+        <div class="card">
+          <p class="item-desc">
+            ThreadLink declares standard desktop networking and full-trust desktop capabilities (<code>internetClient</code> and <code>runFullTrust</code>) solely to perform user-requested operations:
+          </p>
+          <ul class="item-desc" style="margin: 10px 0 0; padding-left: 18px;">
+            <li><strong>Direct Downloads &amp; Media Resolution:</strong> Connects only to the URLs and media hosts you choose to download from (including optional header forwarding such as active page <code>Referer</code> when triggered from the browser extension).</li>
+            <li><strong>Optional Update Checks:</strong> Standalone and Portable editions can query GitHub Releases (<code>api.github.com</code>) when you click <em>Check for Updates</em> or leave <em>Check Automatically on Startup</em> enabled in <strong>Options &rarr; About</strong>. You can disable automatic startup checks at any time. Microsoft Store installs receive updates exclusively through the Microsoft Store.</li>
+            <li><strong>Plugin Sources:</strong> Only fetches external plugin manifests when you explicitly paste a plugin source URL or import a file inside the Plugins manager.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section>
+        <h2>4. Browser Extensions (Chrome, Edge &amp; Firefox)</h2>
+        <div class="card">
+          <p class="item-desc">
+            The companion MV3 browser extensions detect downloadable links and HTML5 audio/video elements on pages you view and forward selected media metadata exclusively over your local loopback interface (<code>http://127.0.0.1:47321</code>) to the desktop ThreadLink app running on your machine. Browser extension data is never sent to any external server operated by ThreadLink.
+          </p>
+        </div>
+      </section>
+
+      <section>
+        <h2>5. Children&apos;s Privacy &amp; Contact</h2>
+        <div class="card">
+          <p class="item-desc">
+            ThreadLink does not knowingly collect personal information from anyone, including children under 13. Because all data stays local on your computer, deleting your downloads or uninstalling ThreadLink removes all application data.
+          </p>
+          <p class="item-desc" style="margin-top: 8px;">
+            Privacy questions or requests can be opened via <a href="https://github.com/TeaAndCuriosity/ThreadLink/issues">GitHub Issues</a> or reviewed in our <a href="https://github.com/TeaAndCuriosity/ThreadLink">public source repository</a>.
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <span>ThreadLink Privacy Policy</span>
+      <span>Zero Telemetry · Local-First Architecture</span>
+    </footer>
+
+    <script src="app.js"></script>
+  </body>
+</html>

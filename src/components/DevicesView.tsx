@@ -17,8 +17,8 @@ export default function DevicesView({ engineConfig }: DevicesViewProps) {
   const [chromeEnabled, setChromeEnabled] = useState(true);
   const [firefoxEnabled, setFirefoxEnabled] = useState(true);
   const [paths, setPaths] = useState({
-    chromeDir: "Extension\\chrome-extension",
-    firefoxDir: "Extension\\firefox-extension",
+    chromeDir: "extension\\chrome-extension",
+    firefoxDir: "extension\\firefox-extension",
   });
   const [copiedId, setCopiedId] = useState<"chrome" | "firefox" | null>(null);
 

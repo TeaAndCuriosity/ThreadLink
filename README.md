@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="src-tauri/icons/128x128.png" alt="ThreadLink Icon" width="76" height="76" />
+</p>
+
 # ThreadLink (0.1.0 Public Beta)
 
 Multi-threaded desktop download manager for Windows built with Tauri 2, Rust (`tokio` + `reqwest`), React 19, and TypeScript.
@@ -61,13 +65,12 @@ Multi-threaded desktop download manager for Windows built with Tauri 2, Rust (`t
 ThreadLink/
 +-- src/                        React 19 + TypeScript UI views and components
 +-- src-tauri/                  Tauri 2 + Rust core (HTTP range engine, Win32, plugins)
-+-- Extension/
++-- extension/
 |   +-- chrome-extension/       Chromium / Edge MV3 extension package
 |   +-- firefox-extension/      Firefox MV3 extension package
-+-- Documents/
++-- docs/
 |   +-- ROADMAP.md              Milestone tracker and planned releases
 |   +-- PROGRESS.md             Implemented modules and next build focus
-+-- docs/
 |   +-- index.html              Static GitHub Pages overview
 |   +-- roadmap.html            Static roadmap view
 |   +-- plugins.html            Static plugin & icon pack specification
@@ -81,11 +84,11 @@ ThreadLink/
 
 ## Browser Extensions & Local Bridge
 
-Every desktop installer (`Offline Setup`, `Legacy Setup`, `Portable ZIP`, and `Store MSIX`) bundles the browser extensions in its `Extension\` folder (`Devices -> Open Folder` inside Thread Link). You can also download the standalone extension pack directly:
+Every desktop installer (`Offline Setup`, `Legacy Setup`, `Portable ZIP`, and `Store MSIX`) bundles the browser extensions in its `extension\` folder (`Devices -> Open Folder` inside Thread Link). You can also download the standalone extension pack directly:
 
 - **Direct Download (Chrome, Edge & Firefox):** [Download ThreadLink-Browser-Extensions.zip](https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Browser-Extensions.zip)
-- **Google Chrome / Microsoft Edge:** Extract or open `Extension\chrome-extension\`, go to `chrome://extensions` or `edge://extensions`, turn on **Developer mode**, click **Load unpacked**, and select the `chrome-extension` folder.
-- **Mozilla Firefox:** Go to `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on...**, and select `Extension\firefox-extension\manifest.json`.
+- **Google Chrome / Microsoft Edge:** Extract or open `extension\chrome-extension\`, go to `chrome://extensions` or `edge://extensions`, turn on **Developer mode**, click **Load unpacked**, and select the `chrome-extension` folder.
+- **Mozilla Firefox:** Go to `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on...**, and select `extension\firefox-extension\manifest.json`.
 - **Background Operation & Bridge:** Closing Thread Link minimizes it to the Windows System Tray (**Show hidden icons**) so browser capture and downloads continue running via `http://127.0.0.1:47321`.
 
 ---
@@ -102,12 +105,13 @@ Every desktop installer (`Offline Setup`, `Legacy Setup`, `Portable ZIP`, and `S
 
 Download all packages from **[GitHub Releases](https://github.com/TeaAndCuriosity/ThreadLink/releases/latest)** or **[Microsoft Store](https://apps.microsoft.com/detail/9PFF8G3PQ4C0)**:
 
-- **Portable Edition (`ThreadLink-0.1.0-beta.3-portable-x64.zip`)**: Extract anywhere and run `ThreadLink.exe`. Settings, download history, plugins, icon packs, and WebView2 state stay self-contained inside `./data/` beside the executable.
-- **Standard Offline Setup (`ThreadLink-0.1.0-beta.3-offline-setup-x64.exe`)**: Bundles Evergreen WebView2 Offline Installer, VC++ CRT, `ffmpeg.exe`, `yt-dlp.exe`, and `Extension\`.
-- **Legacy Windows (< Windows 10) Setup (`ThreadLink-0.1.0-beta.3-legacy-win7-win8-setup-x64.exe`)**: Bundles Fixed Version WebView2 v109, VC++ CRT, `ffmpeg.exe`, `yt-dlp.exe`, and `Extension\` for Windows 7 / 8 / 8.1 with zero internet required.
-- **Microsoft Store MSIX (`ThreadLink-0.1.0-beta.3-store-x64.msix`)**: Store-packaged MSIX (`nishantkumrmishra.ThreadLink`, Store ID `9PFF8G3PQ4C0`).
+- **Portable Edition (`ThreadLink-0.1.0-beta.4-portable-x64.zip`)**: Extract anywhere and run `ThreadLink.exe`. Settings, download history, plugins, icon packs, and WebView2 state stay self-contained inside `./data/` beside the executable.
+- **Slim Auto-Update Package (`ThreadLink-0.1.0-beta.4-app-x64.zip`)**: Compact in-place update archive containing only `ThreadLink.exe` and updated `extension\` files for fast silent upgrades from existing installs.
+- **Standard Offline Setup (`ThreadLink-0.1.0-beta.4-offline-setup-x64.exe`)**: Bundles Evergreen WebView2 Offline Installer, VC++ CRT, `ffmpeg.exe`, `yt-dlp.exe`, and `extension\`.
+- **Legacy Windows (< Windows 10) Setup (`ThreadLink-0.1.0-beta.4-legacy-win7-win8-setup-x64.exe`)**: Bundles Fixed Version WebView2 v109, VC++ CRT, `ffmpeg.exe`, `yt-dlp.exe`, and `extension\` for Windows 7 / 8 / 8.1 with zero internet required.
+- **Microsoft Store MSIX (`ThreadLink-0.1.0-beta.4-store-x64.msix`)**: Store-packaged MSIX (`nishantkumrmishra.ThreadLink`, Store ID `9PFF8G3PQ4C0`).
 - **Browser Extensions ZIP (`ThreadLink-Browser-Extensions.zip`)**: Standalone Chromium / Edge / Firefox extensions archive.
-- **GitHub Auto-Updater (`Options -> About`)**: Checks GitHub Releases (`TeaAndCuriosity/ThreadLink`) and downloads + installs the matching Portable ZIP or Setup `.exe` automatically.
+- **GitHub Auto-Updater (`Options -> About`)**: Checks GitHub Releases (`TeaAndCuriosity/ThreadLink`) and downloads + installs the matching slim `-app-x64.zip` (or Setup `.exe` for major dependency updates) automatically.
 
 Prerequisites to build from source: Node.js, Rust toolchain (`cargo`), and Microsoft Edge WebView2 Runtime on Windows (plus Windows SDK for MSIX packaging).
 
@@ -124,14 +128,16 @@ npm.cmd run tauri dev
 # Type-check and build frontend bundle
 npm.cmd run build
 
-# Build Portable ZIP, Offline Setup, Legacy Setup, Store MSIX & Browser Extensions ZIP into release\
-powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version "0.1.0-beta.3" -IncludeLegacy -IncludeStore
+# Build App Update ZIP, Portable ZIP, Offline Setup, Legacy Setup, Store MSIX & Browser Extensions ZIP into release\
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version "0.1.0-beta.4" -IncludeLegacy -IncludeStore
 ```
 
 ---
 
-## Documentation Index
+## Documentation, Policies &amp; Compliance Index
 
-- Progress & Milestones: `Documents/ROADMAP.md`
-- Implementation Log: `Documents/PROGRESS.md`
-- GitHub Pages Site: `docs/index.html` (`docs/roadmap.html`, `docs/plugins.html`)
+- Progress &amp; Milestones: [`docs/ROADMAP.md`](docs/ROADMAP.md)
+- Implementation Log: [`docs/PROGRESS.md`](docs/PROGRESS.md)
+- GitHub Pages Overview: [`docs/index.html`](docs/index.html) (`docs/roadmap.html`, `docs/plugins.html`)
+- Privacy Policy (Store &amp; Extensions): [`docs/privacy.html`](docs/privacy.html) · `https://teaandcuriosity.github.io/ThreadLink/privacy.html`
+- Support &amp; Terms of Use: [`docs/support.html`](docs/support.html) · `https://teaandcuriosity.github.io/ThreadLink/support.html`

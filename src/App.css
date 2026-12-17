@@ -1045,6 +1045,165 @@ html[data-theme="dark"] .cat-menu-item.is-danger:hover:not(:disabled) .cat-menu-
   overflow-y: auto;
 }
 
+.tl-update-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.tl-update-hero-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.tl-update-hero-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tl-update-major-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent);
+  border: 1px solid rgba(var(--accent-rgb), 0.3);
+}
+
+.tl-update-version-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--on-surface-variant);
+}
+
+.tl-update-target-ver {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.tl-update-meta-strip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+  flex-wrap: wrap;
+}
+
+.tl-update-section-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--on-surface-variant);
+  margin-top: 2px;
+}
+
+.tl-release-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--outline-variant);
+  background: var(--surface-low);
+  max-height: 152px;
+  overflow-y: auto;
+}
+
+.tl-release-heading {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--on-surface);
+  margin-top: 2px;
+}
+
+.tl-release-bullet {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--on-surface);
+}
+
+.tl-release-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-top: 6px;
+  flex-shrink: 0;
+}
+
+.tl-release-text {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--on-surface-variant);
+}
+
+.tl-update-hint-line {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--on-surface-variant);
+}
+
+.tl-post-update-modal {
+  width: 480px;
+  max-width: calc(100vw - 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+}
+
+.tl-post-update-head-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+.tl-post-update-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tl-ext-refresh-box {
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(var(--accent-rgb), 0.3);
+  background: rgba(var(--accent-rgb), 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tl-ext-refresh-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+.tl-ext-refresh-copy {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--on-surface-variant);
+}
+
 .tl-update-dialog {
   display: flex;
   flex-direction: column;
@@ -1146,6 +1305,62 @@ html[data-theme="dark"] .cat-menu-item.is-danger:hover:not(:disabled) .cat-menu-
 
 .tl-spin {
   animation: tlSpin 1s linear infinite;
+}
+
+.tl-error-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-ctrl);
+  border: 1px solid rgba(209, 52, 56, 0.35);
+  background: rgba(209, 52, 56, 0.08);
+  color: var(--error);
+  font-size: 12px;
+  line-height: 1.45;
+  max-height: 112px;
+  overflow-y: auto;
+  user-select: text;
+}
+
+.tl-error-banner.is-compact {
+  align-items: center;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  max-height: 36px;
+}
+
+.tl-error-banner.is-compact .tl-error-banner-text {
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.tl-error-banner-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+  user-select: text;
+  cursor: text;
+}
+
+.tl-error-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid rgba(209, 52, 56, 0.3);
+  background: var(--surface);
+  color: var(--on-surface);
+  font-size: 11px;
+  font-family: var(--font-ui);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tl-error-copy-btn:hover {
+  background: var(--surface-low);
 }
 
 @keyframes tlSpin {

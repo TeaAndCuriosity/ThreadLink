@@ -2,7 +2,7 @@ use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
-pub const APP_BUILD_VERSION: &str = "0.1.0-beta.3";
+pub const APP_BUILD_VERSION: &str = "0.1.0-beta.4";
 pub const APP_RELEASE_CHANNEL: &str = "Public Beta";
 pub const GITHUB_REPO_SLUG: &str = "TeaAndCuriosity/ThreadLink";
 pub const MS_STORE_URL: &str = "https://apps.microsoft.com/detail/9PFF8G3PQ4C0";

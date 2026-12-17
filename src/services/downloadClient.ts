@@ -11,6 +11,7 @@ import type {
   PluginIndexResult,
   PluginListResponse,
   PluginManifest,
+  PostUpdateNotice,
   UpdateCheckResult,
   UrlProbeResult,
 } from "../types";
@@ -272,8 +273,8 @@ export const downloadClient = {
   }> {
     if (!isTauriRuntime()) {
       return {
-        chromeDir: "Extension/chrome-extension",
-        firefoxDir: "Extension/firefox-extension",
+        chromeDir: "extension/chrome-extension",
+        firefoxDir: "extension/firefox-extension",
       };
     }
     return invoke<{ chromeDir: string; firefoxDir: string }>(
@@ -377,6 +378,7 @@ export const downloadClient = {
     downloadDir: string;
     organizeByCategory: boolean;
     threads?: number;
+    referrer?: string;
   }): Promise<string> {
     if (!isTauriRuntime()) return `${params.downloadDir}/${params.title}.mp4`;
     return invoke<string>("start_media_download", { req: params });
@@ -417,7 +419,7 @@ export const downloadClient = {
   async getRuntimeInfo(): Promise<AppRuntimeInfo> {
     if (!isTauriRuntime()) {
       return {
-        version: "0.1.0-beta.3",
+        version: "0.1.0-beta.4",
         releaseChannel: "Public Beta",
         isPortable: false,
         isStore: false,
@@ -436,11 +438,11 @@ export const downloadClient = {
   async checkForUpdates(includeBeta: boolean): Promise<UpdateCheckResult> {
     if (!isTauriRuntime()) {
       return {
-        currentVersion: "0.1.0-beta.3",
+        currentVersion: "0.1.0-beta.4",
         updateAvailable: false,
-        latestVersion: "0.1.0-beta.3",
-        releaseName: "Thread Link 0.1.0-beta.3",
-        tagName: "v0.1.0-beta.3",
+        latestVersion: "0.1.0-beta.4",
+        releaseName: "Thread Link 0.1.0-beta.4",
+        tagName: "v0.1.0-beta.4",
         isPrerelease: true,
         publishedAt: "",
         releaseNotes: "Desktop runtime required for GitHub Releases updates.",
@@ -451,9 +453,20 @@ export const downloadClient = {
         edition: "Portable",
         isStore: false,
         storeUrl: "ms-windows-store://pdp/?productid=9PFF8G3PQ4C0",
+        requiresReinstall: false,
+        extensionUpdated: false,
       };
     }
     return invoke<UpdateCheckResult>("check_for_updates", { includeBeta });
+  },
+
+  async consumePostUpdateNotice(): Promise<PostUpdateNotice | null> {
+    if (!isTauriRuntime()) return null;
+    try {
+      return await invoke<PostUpdateNotice | null>("consume_post_update_notice");
+    } catch {
+      return null;
+    }
   },
 
   async downloadAndInstallUpdate(includeBeta: boolean): Promise<void> {

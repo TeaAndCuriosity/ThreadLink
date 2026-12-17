@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
+import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import {
   ArrowDownloadRegular,
+  ArrowRightRegular,
   ArrowSyncRegular,
   CheckmarkCircleRegular,
   OpenRegular,
@@ -11,44 +13,67 @@ import { APP_CONFIG } from "../config/appConfig";
 import { downloadClient } from "../services/downloadClient";
 import type { UpdateCheckResult, UpdateProgressPayload } from "../types";
 import { formatBytes } from "../utils/formatters";
+import { parseReleaseNotes } from "../utils/releaseNotes";
+import BrandLogo from "./BrandLogo";
+import ErrorBanner from "./ErrorBanner";
 
 interface UpdateCheckViewProps {
   betaEnabled: boolean;
+  initialInfo?: UpdateCheckResult | null;
   onClose: () => void;
 }
 
 export default function UpdateCheckView({
   betaEnabled,
+  initialInfo = null,
   onClose,
 }: UpdateCheckViewProps) {
-  const [checking, setChecking] = useState(true);
-  const [info, setInfo] = useState<UpdateCheckResult | null>(null);
+  const [checking, setChecking] = useState(!initialInfo);
+  const [info, setInfo] = useState<UpdateCheckResult | null>(initialInfo);
   const [error, setError] = useState<string | null>(null);
   const [installing, setInstalling] = useState(false);
   const [progress, setProgress] = useState<UpdateProgressPayload | null>(null);
 
-  const runCheck = useCallback(
-    async (useBeta: boolean) => {
-      setChecking(true);
-      setError(null);
-      try {
-        const res = await downloadClient.checkForUpdates(useBeta);
-        setInfo(res);
-        if ("__TAURI_INTERNALS__" in window) {
-          void emit("updater://checked", res);
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setChecking(false);
+  const runCheck = useCallback(async (useBeta: boolean) => {
+    setChecking(true);
+    setError(null);
+    try {
+      const res = await downloadClient.checkForUpdates(useBeta);
+      setInfo(res);
+      if ("__TAURI_INTERNALS__" in window) {
+        void emit("updater://checked", res);
       }
-    },
-    [],
-  );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setChecking(false);
+    }
+  }, []);
 
   useEffect(() => {
+    if (initialInfo) return;
     void runCheck(betaEnabled);
-  }, [betaEnabled, runCheck]);
+  }, [betaEnabled, initialInfo, runCheck]);
+
+  // Adapt standalone Software Update window size: compact while checking or up-to-date,
+  // expanded automatically when update details & release notes are present.
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    const win = getCurrentWindow();
+    if (win.label !== "update-check") return;
+    if (info?.updateAvailable) {
+      const targetH = installing
+        ? 442
+        : info.requiresReinstall || info.extensionUpdated
+          ? 414
+          : 386;
+      void win.setSize(new LogicalSize(480, targetH));
+    } else if (error) {
+      void win.setSize(new LogicalSize(440, 232));
+    } else {
+      void win.setSize(new LogicalSize(440, 196));
+    }
+  }, [info, installing, error]);
 
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
@@ -94,7 +119,9 @@ export default function UpdateCheckView({
       stage: "downloading",
       downloadedBytes: 0,
       totalBytes: info?.assetSize ?? 0,
-      message: "Preparing update download...",
+      message: info?.requiresReinstall
+        ? "Downloading installer package..."
+        : "Downloading update package...",
     });
     try {
       await downloadClient.downloadAndInstallUpdate(betaEnabled);
@@ -103,6 +130,16 @@ export default function UpdateCheckView({
       setInstalling(false);
     }
   };
+
+  const parsedNotes = useMemo(
+    () => parseReleaseNotes(info?.releaseNotes || ""),
+    [info?.releaseNotes],
+  );
+
+  const pct =
+    progress && progress.totalBytes > 0
+      ? Math.min(100, Math.round((progress.downloadedBytes / progress.totalBytes) * 100))
+      : 0;
 
   return (
     <div className="tl-update-dialog">
@@ -119,34 +156,90 @@ export default function UpdateCheckView({
           </div>
         </div>
       ) : error ? (
-        <div className="tl-update-status-block">
-          <div className="tl-update-icon-ring is-error">
-            <WarningRegular />
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <div className="tl-update-status-block">
+            <div className="tl-update-icon-ring is-error">
+              <WarningRegular />
+            </div>
+            <div className="tl-update-status-copy">
+              <div className="tl-update-heading">Could not check for updates</div>
+            </div>
           </div>
-          <div className="tl-update-status-copy">
-            <div className="tl-update-heading">Could not check for updates</div>
-            <div className="tl-update-subtext">{error}</div>
-          </div>
+          <ErrorBanner message={error} />
         </div>
       ) : info?.updateAvailable ? (
         <div className="tl-update-available-block">
-          <div className="tl-update-status-block">
-            <div className="tl-update-icon-ring is-available">
-              <ArrowDownloadRegular />
-            </div>
-            <div className="tl-update-status-copy">
-              <div className="tl-update-heading">
-                Update Available ({info.tagName})
+          <div className="tl-update-hero">
+            <BrandLogo size={38} />
+            <div className="tl-update-hero-copy">
+              <div className="tl-update-hero-title-row">
+                <span className="tl-update-heading">Update Available</span>
+                {info.requiresReinstall && (
+                  <span className="tl-update-major-badge">Major Update</span>
+                )}
               </div>
-              <div className="tl-update-subtext">
-                {info.releaseName}
-                {info.assetSize > 0 ? ` · ${formatBytes(info.assetSize)}` : ""}
+              <div className="tl-update-version-row">
+                <span className="mono-sm">{info.currentVersion}</span>
+                <ArrowRightRegular style={{ width: 13, height: 13 }} />
+                <span className="mono-sm tl-update-target-ver">
+                  {info.latestVersion}
+                </span>
+              </div>
+              <div className="tl-update-meta-strip">
+                <span>{info.isPrerelease ? "Public Beta" : "Stable"}</span>
+                <span>|</span>
+                <span>
+                  {info.edition === "Portable" ? "Portable Edition" : `${info.edition} Edition`}
+                </span>
+                {info.assetSize > 0 && (
+                  <>
+                    <span>|</span>
+                    <span>{formatBytes(info.assetSize)}</span>
+                  </>
+                )}
               </div>
             </div>
           </div>
 
-          {info.releaseNotes && (
-            <pre className="tl-release-notes">{info.releaseNotes}</pre>
+          <div className="tl-update-section-label">
+            WHAT'S NEW IN {info.latestVersion.toUpperCase()}
+          </div>
+
+          <div className="tl-release-card">
+            {parsedNotes.length > 0 ? (
+              parsedNotes.map((blk, i) =>
+                blk.type === "heading" ? (
+                  <div key={i} className="tl-release-heading">
+                    {blk.text}
+                  </div>
+                ) : blk.type === "bullet" ? (
+                  <div key={i} className="tl-release-bullet">
+                    <span className="tl-release-dot" aria-hidden="true" />
+                    <span>{blk.text}</span>
+                  </div>
+                ) : (
+                  <div key={i} className="tl-release-text">
+                    {blk.text}
+                  </div>
+                ),
+              )
+            ) : (
+              <div className="tl-release-text">
+                {info.releaseName || "New build ready to install."}
+              </div>
+            )}
+          </div>
+
+          {info.extensionUpdated && !info.isStore && (
+            <div className="tl-update-hint-line">
+              Browser extension files are included and will update automatically on disk.
+            </div>
+          )}
+
+          {info.requiresReinstall && !info.isStore && (
+            <div className="tl-update-hint-line">
+              This release updates core components and will run Setup to complete installation.
+            </div>
           )}
 
           {info.isStore && (
@@ -158,7 +251,10 @@ export default function UpdateCheckView({
           {installing && progress && (
             <div className="tl-update-progress-wrap">
               <div className="tl-update-progress-meta">
-                <span>{progress.message}</span>
+                <span>
+                  {progress.message}
+                  {progress.totalBytes > 0 ? ` (${pct}%)` : ""}
+                </span>
                 <span className="mono-sm">
                   {progress.totalBytes > 0
                     ? `${formatBytes(progress.downloadedBytes)} / ${formatBytes(progress.totalBytes)}`
@@ -169,10 +265,7 @@ export default function UpdateCheckView({
                 <div
                   className="tl-update-fill"
                   style={{
-                    width:
-                      progress.totalBytes > 0
-                        ? `${Math.min(100, Math.round((progress.downloadedBytes / progress.totalBytes) * 100))}%`
-                        : "35%",
+                    width: progress.totalBytes > 0 ? `${pct}%` : "35%",
                   }}
                 />
               </div>
@@ -203,7 +296,7 @@ export default function UpdateCheckView({
               onClick={() => void downloadClient.openExternalUrl(info.htmlUrl)}
             >
               <OpenRegular />
-              <span>GitHub Release</span>
+              <span>Release Notes</span>
             </button>
           )}
           {!checking && (!info?.updateAvailable || error) && (
@@ -239,7 +332,13 @@ export default function UpdateCheckView({
               onClick={() => void handleInstall()}
             >
               <ArrowDownloadRegular />
-              <span>{installing ? "Updating..." : "Download & Install"}</span>
+              <span>
+                {installing
+                  ? "Updating..."
+                  : info.requiresReinstall
+                    ? "Download & Reinstall"
+                    : "Update Now"}
+              </span>
             </button>
           )}
           <button

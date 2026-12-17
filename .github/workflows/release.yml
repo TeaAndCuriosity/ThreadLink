@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.1.0-beta.3)"
+        description: "Release tag (e.g. v0.1.0-beta.4)"
         required: true
-        default: "v0.1.0-beta.3"
+        default: "v0.1.0-beta.4"
 
 permissions:
   contents: write
@@ -76,6 +76,7 @@ jobs:
           prerelease: ${{ steps.ver.outputs.prerelease }}
           generate_release_notes: true
           files: |
+            release/ThreadLink-*-app-x64.zip
             release/ThreadLink-*-portable-x64.zip
             release/ThreadLink-*-offline-setup-x64.exe
             release/ThreadLink-*-legacy-win7-win8-setup-x64.exe

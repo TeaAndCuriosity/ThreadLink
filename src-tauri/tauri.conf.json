@@ -41,10 +41,10 @@
     "targets": "nsis",
     "resources": {
       "resources/*": "resources/",
-      "../Extension/chrome-extension/*": "Extension/chrome-extension/",
-      "../Extension/chrome-extension/icons/*": "Extension/chrome-extension/icons/",
-      "../Extension/firefox-extension/*": "Extension/firefox-extension/",
-      "../Extension/firefox-extension/icons/*": "Extension/firefox-extension/icons/"
+      "../extension/chrome-extension/*": "extension/chrome-extension/",
+      "../extension/chrome-extension/icons/*": "extension/chrome-extension/icons/",
+      "../extension/firefox-extension/*": "extension/firefox-extension/",
+      "../extension/firefox-extension/icons/*": "extension/firefox-extension/icons/"
     },
     "publisher": "Thread Link",
     "category": "Utility",

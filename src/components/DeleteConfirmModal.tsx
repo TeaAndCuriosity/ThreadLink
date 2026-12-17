@@ -3,6 +3,7 @@ import { DeleteRegular } from "@fluentui/react-icons";
 import type { DownloadTask } from "../types";
 import { cleanDownloadName, formatBytes } from "../utils/formatters";
 import FluentCheckbox from "./FluentCheckbox";
+import ErrorBanner from "./ErrorBanner";
 import { CloseIcon } from "./WinIcons";
 
 interface DeleteConfirmModalProps {
@@ -123,9 +124,7 @@ export default function DeleteConfirmModal({
             </div>
           )}
 
-          {errorMsg && (
-            <div style={{ fontSize: 12, color: "var(--error)" }}>{errorMsg}</div>
-          )}
+          {errorMsg && <ErrorBanner message={errorMsg} />}
 
           <div
             style={{
