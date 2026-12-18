@@ -8,11 +8,13 @@ Multi-threaded desktop download manager for Windows built with Tauri 2, Rust (`t
 
 <p align="left">
   <a href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Setup.exe">
-    <img src="docs/assets/download-windows.svg" alt="Download ThreadLink for Windows" height="54" />
+    <img src="https://img.shields.io/badge/Download_for_Windows-Universal_Setup-0078D6?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0id2hpdGUiPjxwYXRoIGQ9Ik0wIDBoMTEuNHYxMS40SDB6bTEyLjYgMEgyNHYxMS40SDEyLjZ6TTAgMTIuNmgxMS40VjI0SDB6bTEyLjYgMEgyNFYyNEgxMi42eiIvPjwvc3ZnPg%3D%3D" alt="Download for Windows (Universal Setup)" />
   </a>
-  &nbsp;
   <a href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Browser-Extensions.zip">
-    <img src="docs/assets/download-extensions.svg" alt="Download Browser Extensions" height="54" />
+    <img src="https://img.shields.io/badge/Browser_Extensions-Chrome_%7C_Edge_%7C_Firefox-1E293B?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Download Browser Extensions" />
+  </a>
+  <a href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest">
+    <img src="https://img.shields.io/github/v/release/TeaAndCuriosity/ThreadLink?style=for-the-badge&logo=github&label=Release&color=2563EB" alt="Latest GitHub Release" />
   </a>
 </p>
 
