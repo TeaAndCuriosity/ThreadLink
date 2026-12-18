@@ -9,32 +9,61 @@
     }
   });
 
-  // 2. Interactive desktop showcase category filter (index.html)
-  const catButtons = document.querySelectorAll("[data-win-cat]");
-  const demoRows = document.querySelectorAll("[data-win-row]");
-  if (catButtons.length > 0 && demoRows.length > 0) {
-    catButtons.forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const cat = btn.getAttribute("data-win-cat");
-        catButtons.forEach((b) => b.classList.remove("is-active"));
-        btn.classList.add("is-active");
-        demoRows.forEach((row) => {
-          const rowCat = row.getAttribute("data-win-row");
-          row.style.display = cat === "all" || rowCat === cat ? "" : "none";
-        });
+  // 2. Real Software UI Screenshot Showcase + Lightbox (index.html)
+  const shotTriggers = document.querySelectorAll("[data-shot-src]");
+  const stageImg = document.getElementById("shot-stage-img");
+  const stageTitle = document.getElementById("shot-caption-title");
+  const stageDesc = document.getElementById("shot-caption-desc");
+  const lightbox = document.getElementById("shot-lightbox");
+  const lightboxImg = document.getElementById("shot-lightbox-img");
+  const lightboxLabel = document.getElementById("shot-lightbox-label");
+  const lightboxOpenBtn = document.getElementById("shot-open-lightbox");
+  const lightboxCloseBtn = document.getElementById("shot-close-lightbox");
+
+  if (shotTriggers.length > 0 && stageImg) {
+    const activateShot = (src, title, desc) => {
+      stageImg.src = src;
+      stageImg.alt = title;
+      if (stageTitle) stageTitle.textContent = title;
+      if (stageDesc) stageDesc.textContent = desc;
+      shotTriggers.forEach((el) => {
+        el.classList.toggle("is-active", el.getAttribute("data-shot-src") === src);
+      });
+    };
+
+    shotTriggers.forEach((el) => {
+      el.addEventListener("click", () => {
+        activateShot(
+          el.getAttribute("data-shot-src") || "",
+          el.getAttribute("data-shot-title") || "",
+          el.getAttribute("data-shot-desc") || ""
+        );
       });
     });
-  }
 
-  // 3. Subtle live transfer speed readout in the showcase status bar
-  const liveRateEl = document.getElementById("demo-live-rate");
-  if (liveRateEl) {
-    const rates = ["31.0 MB/s", "32.4 MB/s", "29.8 MB/s", "33.1 MB/s", "31.6 MB/s"];
-    let idx = 0;
-    setInterval(() => {
-      idx = (idx + 1) % rates.length;
-      liveRateEl.textContent = rates[idx];
-    }, 2400);
+    const openLightbox = () => {
+      if (!lightbox || !lightboxImg) return;
+      lightboxImg.src = stageImg.src;
+      lightboxImg.alt = stageImg.alt;
+      if (lightboxLabel && stageTitle) lightboxLabel.textContent = stageTitle.textContent;
+      lightbox.classList.add("is-open");
+    };
+
+    const closeLightbox = () => {
+      if (lightbox) lightbox.classList.remove("is-open");
+    };
+
+    stageImg.addEventListener("click", openLightbox);
+    if (lightboxOpenBtn) lightboxOpenBtn.addEventListener("click", openLightbox);
+    if (lightboxCloseBtn) lightboxCloseBtn.addEventListener("click", closeLightbox);
+    if (lightbox) {
+      lightbox.addEventListener("click", (e) => {
+        if (e.target === lightbox) closeLightbox();
+      });
+    }
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeLightbox();
+    });
   }
 
   // 4. Live latest release version tag from GitHub API (falls back gracefully)

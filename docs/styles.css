@@ -731,6 +731,203 @@ h1 {
   color: var(--red-bright);
 }
 
+/* Real Software UI Experience Showcase & Lightbox */
+.shot-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.shot-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.shot-tab:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.shot-tab.is-active {
+  color: #ffffff;
+  background: linear-gradient(135deg, rgba(37, 104, 232, 0.24) 0%, rgba(225, 29, 72, 0.16) 100%);
+  border-color: rgba(76, 194, 255, 0.42);
+  box-shadow: 0 4px 16px -4px rgba(37, 104, 232, 0.35);
+}
+
+.shot-tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--subtle);
+}
+
+.shot-tab.is-active .shot-tab-dot {
+  background: var(--red-bright);
+  box-shadow: 0 0 8px rgba(244, 63, 94, 0.75);
+}
+
+.shot-stage {
+  position: relative;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #080b14;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 28px 70px -20px rgba(0, 0, 0, 0.85);
+}
+
+.shot-stage-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1600 / 960;
+  object-fit: cover;
+  cursor: zoom-in;
+  transition: opacity 160ms ease;
+}
+
+.shot-caption-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 18px;
+  background: #0d1017;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.shot-caption-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0;
+}
+
+.shot-caption-desc {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin: 2px 0 0;
+}
+
+.shot-thumbs {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.shot-thumb {
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+
+.shot-thumb:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-2px);
+}
+
+.shot-thumb.is-active {
+  border-color: var(--blue-bright);
+  box-shadow: 0 0 0 1px rgba(76, 194, 255, 0.4), 0 8px 20px -8px rgba(37, 104, 232, 0.55);
+}
+
+.shot-thumb img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1600 / 960;
+  object-fit: cover;
+}
+
+.shot-thumb span {
+  display: block;
+  padding: 6px 8px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shot-thumb.is-active span {
+  color: var(--text);
+}
+
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(5, 7, 12, 0.9);
+  backdrop-filter: blur(10px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.lightbox.is-open {
+  display: flex;
+}
+
+.lightbox-inner {
+  max-width: 1280px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lightbox-inner img {
+  width: 100%;
+  height: auto;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.85);
+}
+
+.lightbox-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 820px) {
+  .shot-thumbs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .shot-thumbs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* Sections */
 section {
   margin-top: 64px;

@@ -80,220 +80,82 @@
         </div>
       </header>
 
-      <!-- Live Interactive Desktop UI Preview -->
-      <div class="app-showcase" aria-label="ThreadLink Desktop Interface Preview">
-        <div class="app-window">
-          <div class="win-titlebar">
-            <div class="win-title-left">
-              <img src="icon.svg" alt="" width="18" height="18" />
-              <span class="win-title-name">Thread Link</span>
-              <div class="win-menu" aria-hidden="true">
-                <span>Tasks</span>
-                <span>File</span>
-                <span>Downloads</span>
-                <span>View</span>
-                <span>Devices</span>
-                <span>Help</span>
+      <!-- Real Software UI Experience Showcase -->
+      <section class="compact" style="margin-top: 8px;" aria-label="ThreadLink Software UI Showcase">
+        <div class="shot-tabs" role="tablist" aria-label="Choose software screen">
+          <button type="button" class="shot-tab is-active" data-shot-src="assets/ui-dark-manager.png" data-shot-title="Dark Mode Download Manager" data-shot-desc="Fluent charcoal workspace with inline transfer sparklines, 8x thread tracking, categories, and quick row actions.">
+            <span class="shot-tab-dot" aria-hidden="true"></span>
+            Dark Mode
+          </button>
+          <button type="button" class="shot-tab" data-shot-src="assets/ui-live-transfer.png" data-shot-title="Live Transfer Telemetry & Segment View" data-shot-desc="Real-time Smooth/Step throughput graph, peak speed metrics, multi-segment progress bar, and per-connection rows.">
+            <span class="shot-tab-dot" aria-hidden="true"></span>
+            Live Transfer
+          </button>
+          <button type="button" class="shot-tab" data-shot-src="assets/ui-youtube-extension.png" data-shot-title="Browser Extension — 4K & Audio Picker" data-shot-desc="1-click YouTube quality dropdown (2160p 4K, 1440p, 1080p, MP3, M4A) with exact file sizes sent directly to ThreadLink.">
+            <span class="shot-tab-dot" aria-hidden="true"></span>
+            Browser Extension
+          </button>
+          <button type="button" class="shot-tab" data-shot-src="assets/ui-appearance-options.png" data-shot-title="Appearance & Customization" data-shot-desc="Switch Light/Dark/System theme, 6 accent colors, Rounded or Sharp corners, Manrope or system fonts, and custom icon packs.">
+            <span class="shot-tab-dot" aria-hidden="true"></span>
+            Customization
+          </button>
+          <button type="button" class="shot-tab" data-shot-src="assets/ui-light-manager.png" data-shot-title="Light Mode Download Manager" data-shot-desc="Crisp Windows 11 native Light interface with auto-categorized folders and clean table telemetry.">
+            <span class="shot-tab-dot" aria-hidden="true"></span>
+            Light Mode
+          </button>
+          <button type="button" class="shot-tab" data-shot-src="assets/ui-add-download.png" data-shot-title="Quick Add URL & Clipboard Auto-Paste" data-shot-desc="Instant clipboard URL detection for direct files, videos, playlists, and channels with custom destination support.">
+            <span class="shot-tab-dot" aria-hidden="true"></span>
+            Quick Add
+          </button>
+        </div>
+
+        <div class="app-showcase">
+          <div class="shot-stage">
+            <img id="shot-stage-img" class="shot-stage-img" src="assets/ui-dark-manager.png" alt="Dark Mode Download Manager" />
+            <div class="shot-caption-bar">
+              <div>
+                <p id="shot-caption-title" class="shot-caption-title">Dark Mode Download Manager</p>
+                <p id="shot-caption-desc" class="shot-caption-desc">Fluent charcoal workspace with inline transfer sparklines, 8x thread tracking, categories, and quick row actions.</p>
               </div>
-            </div>
-            <div class="win-controls" aria-hidden="true">
-              <span>&#8212;</span>
-              <span>&#9633;</span>
-              <span class="win-close">&times;</span>
+              <button type="button" id="shot-open-lightbox" class="btn btn-sm">Expand View</button>
             </div>
           </div>
+        </div>
 
-          <div class="win-ribbon" aria-hidden="true">
-            <span class="ribbon-pill is-primary">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-              Add URL
-            </span>
-            <span class="ribbon-pill">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="4" rx="1"/><rect x="3" y="10" width="18" height="4" rx="1"/><rect x="3" y="16" width="18" height="4" rx="1"/></svg>
-              Batch
-            </span>
-            <span class="ribbon-sep"></span>
-            <span class="ribbon-pill">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-              Resume
-            </span>
-            <span class="ribbon-pill is-stop">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
-              Stop
-            </span>
-            <span class="ribbon-sep"></span>
-            <span class="ribbon-pill">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-              Options
-            </span>
-            <span class="ribbon-pill">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-              Devices
-            </span>
-          </div>
+        <div class="shot-thumbs" aria-label="Screenshot thumbnails">
+          <button type="button" class="shot-thumb is-active" data-shot-src="assets/ui-dark-manager.png" data-shot-title="Dark Mode Download Manager" data-shot-desc="Fluent charcoal workspace with inline transfer sparklines, 8x thread tracking, categories, and quick row actions.">
+            <img src="assets/ui-dark-manager.png" alt="Dark Mode preview" loading="lazy" />
+            <span>Dark Mode</span>
+          </button>
+          <button type="button" class="shot-thumb" data-shot-src="assets/ui-live-transfer.png" data-shot-title="Live Transfer Telemetry & Segment View" data-shot-desc="Real-time Smooth/Step throughput graph, peak speed metrics, multi-segment progress bar, and per-connection rows.">
+            <img src="assets/ui-live-transfer.png" alt="Live Transfer preview" loading="lazy" />
+            <span>Live Transfer</span>
+          </button>
+          <button type="button" class="shot-thumb" data-shot-src="assets/ui-youtube-extension.png" data-shot-title="Browser Extension — 4K & Audio Picker" data-shot-desc="1-click YouTube quality dropdown (2160p 4K, 1440p, 1080p, MP3, M4A) with exact file sizes sent directly to ThreadLink.">
+            <img src="assets/ui-youtube-extension.png" alt="Browser Extension preview" loading="lazy" />
+            <span>Extension 4K</span>
+          </button>
+          <button type="button" class="shot-thumb" data-shot-src="assets/ui-appearance-options.png" data-shot-title="Appearance & Customization" data-shot-desc="Switch Light/Dark/System theme, 6 accent colors, Rounded or Sharp corners, Manrope or system fonts, and custom icon packs.">
+            <img src="assets/ui-appearance-options.png" alt="Appearance Options preview" loading="lazy" />
+            <span>Customization</span>
+          </button>
+          <button type="button" class="shot-thumb" data-shot-src="assets/ui-light-manager.png" data-shot-title="Light Mode Download Manager" data-shot-desc="Crisp Windows 11 native Light interface with auto-categorized folders and clean table telemetry.">
+            <img src="assets/ui-light-manager.png" alt="Light Mode preview" loading="lazy" />
+            <span>Light Mode</span>
+          </button>
+          <button type="button" class="shot-thumb" data-shot-src="assets/ui-add-download.png" data-shot-title="Quick Add URL & Clipboard Auto-Paste" data-shot-desc="Instant clipboard URL detection for direct files, videos, playlists, and channels with custom destination support.">
+            <img src="assets/ui-add-download.png" alt="Quick Add preview" loading="lazy" />
+            <span>Quick Add</span>
+          </button>
+        </div>
+      </section>
 
-          <div class="win-body">
-            <aside class="win-sidebar" aria-label="Filter demo downloads by category">
-              <button type="button" class="win-cat is-active" data-win-cat="all">
-                <span class="win-cat-left">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                  All Downloads
-                </span>
-                <span class="win-cat-count">4</span>
-              </button>
-
-              <span class="win-side-label">Categories</span>
-
-              <button type="button" class="win-cat" data-win-cat="archive">
-                <span class="win-cat-left">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>
-                  Archive
-                </span>
-                <span class="win-cat-count">1</span>
-              </button>
-
-              <button type="button" class="win-cat" data-win-cat="videos">
-                <span class="win-cat-left">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
-                  Videos
-                </span>
-                <span class="win-cat-count">1</span>
-              </button>
-
-              <button type="button" class="win-cat" data-win-cat="rhythm">
-                <span class="win-cat-left">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-                  Rhythm
-                </span>
-                <span class="win-cat-count">1</span>
-              </button>
-
-              <button type="button" class="win-cat" data-win-cat="programs">
-                <span class="win-cat-left">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
-                  Programs
-                </span>
-                <span class="win-cat-count">1</span>
-              </button>
-            </aside>
-
-            <div class="win-table-wrap">
-              <table class="win-table">
-                <thead>
-                  <tr>
-                    <th>File Name</th>
-                    <th>Size</th>
-                    <th>Status</th>
-                    <th>Trend</th>
-                    <th>Speed</th>
-                    <th>ETA</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr data-win-row="archive">
-                    <td>
-                      <span class="win-file">
-                        <span class="win-file-badge">ISO</span>
-                        ubuntu-24.04.2-desktop-amd64.iso
-                      </span>
-                    </td>
-                    <td>5.8 GB</td>
-                    <td>
-                      <span class="win-status">
-                        <span class="win-dot is-live"></span>
-                        68%
-                        <span class="win-tag">RX &middot; 8CH</span>
-                      </span>
-                    </td>
-                    <td>
-                      <svg class="win-spark" viewBox="0 0 72 18" fill="none" aria-hidden="true">
-                        <polyline points="0,15 10,12 18,13 28,7 38,9 48,4 58,6 72,2" stroke="#4cc2ff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-                      </svg>
-                    </td>
-                    <td class="win-speed">18.4 MB/s</td>
-                    <td>1m 42s</td>
-                  </tr>
-
-                  <tr data-win-row="videos">
-                    <td>
-                      <span class="win-file">
-                        <span class="win-file-badge is-red">MP4</span>
-                        Keynote_4K_HDR_Stream.mp4
-                      </span>
-                    </td>
-                    <td>842 MB</td>
-                    <td>
-                      <span class="win-status">
-                        <span class="win-dot is-live"></span>
-                        84%
-                        <span class="win-tag is-red">NATIVE &middot; 8CH</span>
-                      </span>
-                    </td>
-                    <td>
-                      <svg class="win-spark" viewBox="0 0 72 18" fill="none" aria-hidden="true">
-                        <polyline points="0,14 12,11 22,8 34,10 46,5 58,3 72,5" stroke="#fb7185" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-                      </svg>
-                    </td>
-                    <td class="win-speed">12.6 MB/s</td>
-                    <td>11s</td>
-                  </tr>
-
-                  <tr data-win-row="rhythm">
-                    <td>
-                      <span class="win-file">
-                        <span class="win-file-badge">MP3</span>
-                        Nostalgia_Playlist_Track_04.mp3
-                      </span>
-                    </td>
-                    <td>7.4 MB</td>
-                    <td>
-                      <span class="win-status">
-                        <span class="win-dot"></span>
-                        Completed
-                      </span>
-                    </td>
-                    <td>
-                      <svg class="win-spark" viewBox="0 0 72 18" fill="none" aria-hidden="true">
-                        <polyline points="0,16 16,9 34,5 54,4 72,4" stroke="#60a5fa" stroke-width="1.5" stroke-opacity="0.7" stroke-linecap="round" stroke-linejoin="round"/>
-                      </svg>
-                    </td>
-                    <td class="win-speed">&mdash;</td>
-                    <td>&mdash;</td>
-                  </tr>
-
-                  <tr data-win-row="programs">
-                    <td>
-                      <span class="win-file">
-                        <span class="win-file-badge">EXE</span>
-                        VSCodeUserSetup-x64-1.99.exe
-                      </span>
-                    </td>
-                    <td>104.2 MB</td>
-                    <td>
-                      <span class="win-status">
-                        <span class="win-dot"></span>
-                        Verified MD5
-                      </span>
-                    </td>
-                    <td>
-                      <svg class="win-spark" viewBox="0 0 72 18" fill="none" aria-hidden="true">
-                        <polyline points="0,15 18,10 36,6 56,5 72,5" stroke="#60a5fa" stroke-width="1.5" stroke-opacity="0.7" stroke-linecap="round" stroke-linejoin="round"/>
-                      </svg>
-                    </td>
-                    <td class="win-speed">&mdash;</td>
-                    <td>&mdash;</td>
-                  </tr>
-                </tbody>
-              </table>
-
-              <div class="win-statusbar">
-                <span>Bridge 127.0.0.1:47321 &middot; System Tray Active</span>
-                <div class="win-statusbar-right">
-                  <span class="win-engine-pill">Engine: ThreadLink Native</span>
-                  <span class="win-live-rate" id="demo-live-rate">31.0 MB/s</span>
-                </div>
-              </div>
-            </div>
+      <div id="shot-lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Fullscreen screenshot viewer">
+        <div class="lightbox-inner">
+          <img id="shot-lightbox-img" src="assets/ui-dark-manager.png" alt="ThreadLink Screenshot" />
+          <div class="lightbox-bar">
+            <span id="shot-lightbox-label">Dark Mode Download Manager</span>
+            <button type="button" id="shot-close-lightbox" class="btn btn-sm">Close (Esc)</button>
           </div>
         </div>
       </div>

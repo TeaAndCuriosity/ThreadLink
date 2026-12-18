@@ -18,26 +18,36 @@ Multi-threaded desktop download manager for Windows built with Tauri 2, Rust (`t
   </a>
 </p>
 
-> One universal installer (`ThreadLink-Setup.exe`) works on **Windows 7, 8, 8.1, 10, and 11 (64-bit)** with all dependencies bundled. Browse all versions on [GitHub Releases](https://github.com/TeaAndCuriosity/ThreadLink/releases). Microsoft Store listing coming soon.
+> One universal installer (`ThreadLink-Setup.exe`) works on **Windows 7, 8, 8.1, 10, and 11 (64-bit)** with all dependencies bundled. Browse all versions on [GitHub Releases](https://github.com/TeaAndCuriosity/ThreadLink/releases) or visit the [Official Website](https://teaandcuriosity.github.io/ThreadLink/). Microsoft Store listing coming soon.
 
-```
-+------------------------------------------------------------------------------+
-|  THREADLINK  |  DESKTOP SHELL  |  WINDOWS 11  |  MULTI-SEGMENT ENGINE       |
-+------------------------------------------------------------------------------+
-| [Thread Link]  Tasks  File  Downloads  View  Devices  Help        [_][o][X]  |
-+------------------------------------------------------------------------------+
-| [Add URL] [Batch] | [Resume] [Stop] [Delete] | [Options] [Queue] [Bridge]   |
-+-------------+----------------------------------------------------------------+
-| All         | [ ] File Name        Size     Status   Trend   Speed    ETA    |
-|  Programs   |----------------------------------------------------------------|
-|  Archive    | [ ] ubuntu-24.04.iso 4.7 GB   [|||| ]  _/\_    14 MB/s  3m     |
-|  Documents  | [x] archive.zip      420 MB   [|||  ]  _/\__    8 MB/s  28s    |
-|  Videos     |----------------------------------------------------------------|
-|  Pictures   | Double-click entry -> Live Transfer graph + connections table  |
-|  Rhythm     |                                                                |
-|  Plugins    | Drag-select rows | Ctrl+M rename | Right-click native menu     |
-+-------------+----------------------------------------------------------------+
-```
+<p align="center">
+  <img src="docs/assets/ui-dark-manager.png" alt="ThreadLink Dark Mode Interface" width="100%" />
+</p>
+
+## Interface &amp; Experience
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/ui-live-transfer.png" alt="Live Transfer Telemetry Graph" width="100%" />
+      <p align="center"><strong>Live Transfer Telemetry</strong><br/>Smooth/Step speed graph, multi-segment bar &amp; per-connection status</p>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/ui-youtube-extension.png" alt="Browser Extension 4K Quality Picker" width="100%" />
+      <p align="center"><strong>1-Click Browser Extension</strong><br/>Direct 4K, 1440p, 1080p, MP3 &amp; M4A downloads with exact file sizes</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/ui-appearance-options.png" alt="Appearance & Theme Customization" width="100%" />
+      <p align="center"><strong>Themes, Fonts &amp; Icon Packs</strong><br/>Light/Dark/System themes, accent colors, Manrope font &amp; custom icons</p>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/ui-light-manager.png" alt="ThreadLink Light Mode Interface" width="100%" />
+      <p align="center"><strong>Native Windows Light Mode</strong><br/>Clean Fluent workspace with inline trend sparklines &amp; auto-categories</p>
+    </td>
+  </tr>
+</table>
 
 ---
 
