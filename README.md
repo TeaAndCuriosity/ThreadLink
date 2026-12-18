@@ -2,9 +2,21 @@
   <img src="src-tauri/icons/128x128.png" alt="ThreadLink Icon" width="76" height="76" />
 </p>
 
-# ThreadLink (0.1.0 Public Beta)
+# ThreadLink
 
 Multi-threaded desktop download manager for Windows built with Tauri 2, Rust (`tokio` + `reqwest`), React 19, and TypeScript.
+
+<p align="left">
+  <a href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Setup.exe">
+    <img src="docs/assets/download-windows.svg" alt="Download ThreadLink for Windows" height="54" />
+  </a>
+  &nbsp;
+  <a href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Browser-Extensions.zip">
+    <img src="docs/assets/download-extensions.svg" alt="Download Browser Extensions" height="54" />
+  </a>
+</p>
+
+> One universal installer (`ThreadLink-Setup.exe`) works on **Windows 7, 8, 8.1, 10, and 11 (64-bit)** with all dependencies bundled. Browse all versions on [GitHub Releases](https://github.com/TeaAndCuriosity/ThreadLink/releases). Microsoft Store listing coming soon.
 
 ```
 +------------------------------------------------------------------------------+
@@ -52,8 +64,8 @@ Multi-threaded desktop download manager for Windows built with Tauri 2, Rust (`t
 | Extensibility         | Local plugin host (.json / .tlplugin manifests),     |
 |                       | Windows UI font switcher, and .zip/.json icon packs. |
 +-----------------------+------------------------------------------------------+
-| Editions & Updates    | Standalone Portable ZIP, All-in-One Offline Setup,   |
-|                       | Legacy Windows (<10) Setup, and GitHub Auto-Updater. |
+| Setup & Updates       | Single universal Windows setup (Win 7 through Win 11)|
+|                       | with bundled runtimes and GitHub Auto-Updater.       |
 +-----------------------+------------------------------------------------------+
 ```
 
@@ -84,7 +96,7 @@ ThreadLink/
 
 ## Browser Extensions & Local Bridge
 
-Every desktop installer (`Offline Setup`, `Legacy Setup`, `Portable ZIP`, and `Store MSIX`) bundles the browser extensions in its `extension\` folder (`Devices -> Open Folder` inside Thread Link). You can also download the standalone extension pack directly:
+The desktop installer (`ThreadLink-Setup.exe`) automatically includes the browser extensions in its `extension\` folder (`Devices -> Open Folder` inside Thread Link). You can also download the standalone extension pack directly:
 
 - **Direct Download (Chrome, Edge & Firefox):** [Download ThreadLink-Browser-Extensions.zip](https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Browser-Extensions.zip)
 - **Google Chrome / Microsoft Edge:** Extract or open `extension\chrome-extension\`, go to `chrome://extensions` or `edge://extensions`, turn on **Developer mode**, click **Load unpacked**, and select the `chrome-extension` folder.
@@ -101,25 +113,21 @@ Every desktop installer (`Offline Setup`, `Legacy Setup`, `Portable ZIP`, and `S
 
 ---
 
-## Release Editions & Build
+## Download & Build from Source
 
-Download all packages from **[GitHub Releases](https://github.com/TeaAndCuriosity/ThreadLink/releases/latest)** or **[Microsoft Store](https://apps.microsoft.com/detail/9PFF8G3PQ4C0)**:
+Download the latest release directly from **[GitHub Releases](https://github.com/TeaAndCuriosity/ThreadLink/releases/latest)**:
 
-- **Portable Edition (`ThreadLink-0.1.0-beta.5-portable-x64.zip`)**: Extract anywhere and run `ThreadLink.exe`. Settings, download history, plugins, icon packs, and WebView2 state stay self-contained inside `./data/` beside the executable.
-- **Slim Auto-Update Package (`ThreadLink-0.1.0-beta.5-app-x64.zip`)**: Compact in-place update archive containing only `ThreadLink.exe` and updated `extension\` files for fast silent upgrades from existing installs.
-- **Standard Offline Setup (`ThreadLink-0.1.0-beta.5-offline-setup-x64.exe`)**: Bundles Evergreen WebView2 Offline Installer, VC++ CRT, `ffmpeg.exe`, `yt-dlp.exe`, and `extension\`.
-- **Legacy Windows (< Windows 10) Setup (`ThreadLink-0.1.0-beta.5-legacy-win7-win8-setup-x64.exe`)**: Bundles Fixed Version WebView2 v109, VC++ CRT, `ffmpeg.exe`, `yt-dlp.exe`, and `extension\` for Windows 7 / 8 / 8.1 with zero internet required.
-- **Microsoft Store MSIX (`ThreadLink-0.1.0-beta.5-store-x64.msix`)**: Store-packaged MSIX (`nishantkumrmishra.ThreadLink`, Store ID `9PFF8G3PQ4C0`).
-- **Browser Extensions ZIP (`ThreadLink-Browser-Extensions.zip`)**: Standalone Chromium / Edge / Firefox extensions archive.
-- **GitHub Auto-Updater (`Options -> About`)**: Checks GitHub Releases (`TeaAndCuriosity/ThreadLink`) and downloads + installs the matching slim `-app-x64.zip` (or Setup `.exe` for major dependency updates) automatically.
+- **Windows Setup (`ThreadLink-Setup.exe`)**: Universal 64-bit installer for Windows 7, 8, 8.1, 10, and 11. Automatically uses the system WebView2 on Windows 10/11 or installs all required runtimes offline on older Windows versions — includes `ffmpeg`, `yt-dlp`, and browser extensions.
+- **Browser Extensions (`ThreadLink-Browser-Extensions.zip`)**: Standalone Chrome, Edge, and Firefox extensions archive (v0.2.2).
+- **Auto-Updater (`Options -> About`)**: Checks GitHub Releases (`TeaAndCuriosity/ThreadLink`) and downloads + installs updates automatically.
 
-Prerequisites to build from source: Node.js, Rust toolchain (`cargo`), and Microsoft Edge WebView2 Runtime on Windows (plus Windows SDK for MSIX packaging).
+Prerequisites to build from source: Node.js, Rust toolchain (`cargo`), and Microsoft Edge WebView2 Runtime on Windows.
 
 ```powershell
 # Install frontend dependencies
 npm.cmd install
 
-# Fetch bundled ffmpeg.exe & yt-dlp.exe (and WebView2 Fixed v109 for Legacy setup)
+# Fetch bundled ffmpeg.exe, yt-dlp.exe, and offline Windows runtime dependencies
 powershell -ExecutionPolicy Bypass -File scripts\fetch-deps.ps1 -IncludeLegacy
 
 # Run frontend + Tauri desktop shell in development
@@ -128,8 +136,8 @@ npm.cmd run tauri dev
 # Type-check and build frontend bundle
 npm.cmd run build
 
-# Build App Update ZIP, Portable ZIP, Offline Setup, Legacy Setup, Store MSIX & Browser Extensions ZIP into release\
-powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version "0.1.0-beta.5" -IncludeLegacy -IncludeStore
+# Build universal ThreadLink-Setup.exe & ThreadLink-Browser-Extensions.zip into release\
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version "0.1.0-beta.5"
 ```
 
 ---

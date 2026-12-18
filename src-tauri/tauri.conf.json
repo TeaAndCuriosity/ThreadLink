@@ -53,7 +53,7 @@
     "longDescription": "Smart multi-threaded download manager for Windows with browser and mobile sync.",
     "windows": {
       "webviewInstallMode": {
-        "type": "offlineInstaller"
+        "type": "skip"
       },
       "bundleVCRuntime": true,
       "nsis": {
