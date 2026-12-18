@@ -155,8 +155,19 @@ pub fn get_extension_paths(app: AppHandle) -> ExtensionPaths {
 pub fn spawn_bridge_server(app: AppHandle, port: u16) {
     tauri::async_runtime::spawn(async move {
         let addr = format!("127.0.0.1:{port}");
-        let Ok(listener) = TcpListener::bind(&addr).await else {
-            return;
+        let listener = match TcpListener::bind(&addr).await {
+            Ok(l) => {
+                crate::logger::ok("bridge", None, format!("Listening on http://{addr}"));
+                l
+            }
+            Err(err) => {
+                crate::logger::error(
+                    "bridge",
+                    None,
+                    format!("Failed to bind local bridge on {addr}: {err}"),
+                );
+                return;
+            }
         };
 
         loop {
@@ -275,12 +286,36 @@ async fn handle_connection(mut stream: TcpStream, app: AppHandle) {
             url: String,
         }
         if let Ok(req) = serde_json::from_str::<ProbeReq>(body_str) {
+            let started = std::time::Instant::now();
+            crate::logger::info(
+                "bridge",
+                None,
+                format!("POST /api/media-formats url={}", crate::logger::short_url(&req.url)),
+            );
             match crate::media_engine::probe_media_formats_for_bridge(&app, &req.url).await {
                 Ok(probed) => {
+                    crate::logger::ok(
+                        "bridge",
+                        None,
+                        format!(
+                            "POST /api/media-formats -> {} formats (title=\"{}\") [+{}]",
+                            probed.formats.len(),
+                            probed.title,
+                            crate::logger::fmt_elapsed(started.elapsed())
+                        ),
+                    );
                     let json = serde_json::to_string(&probed).unwrap_or_else(|_| "{}".to_string());
                     let _ = write_http_response(&mut stream, "200 OK", &json).await;
                 }
                 Err(err) => {
+                    crate::logger::warn(
+                        "bridge",
+                        None,
+                        format!(
+                            "POST /api/media-formats failed: {err} [+{}]",
+                            crate::logger::fmt_elapsed(started.elapsed())
+                        ),
+                    );
                     let body = format!(r#"{{"error":"{}"}}"#, err.replace('"', "'"));
                     let _ = write_http_response(&mut stream, "200 OK", &body).await;
                 }
@@ -301,6 +336,11 @@ async fn handle_connection(mut stream: TcpStream, app: AppHandle) {
                     _ => true,
                 };
                 if !allowed {
+                    crate::logger::warn(
+                        "bridge",
+                        None,
+                        format!("POST /api/queue ignored because source='{src}' is disabled"),
+                    );
                     let _ = write_http_response(
                         &mut stream,
                         "200 OK",
@@ -309,6 +349,23 @@ async fn handle_connection(mut stream: TcpStream, app: AppHandle) {
                     .await;
                     return;
                 }
+                let q_url = payload.url.as_deref().unwrap_or("");
+                crate::logger::info(
+                    "bridge",
+                    None,
+                    format!(
+                        "POST /api/queue from={} mode={} quality={} file=\"{}\" url={}",
+                        if src.is_empty() { "external" } else { src },
+                        payload.mode.as_deref().unwrap_or("default"),
+                        payload.quality.as_deref().unwrap_or("-"),
+                        payload
+                            .file_name
+                            .as_deref()
+                            .or(payload.title.as_deref())
+                            .unwrap_or("-"),
+                        crate::logger::short_url(q_url)
+                    ),
+                );
                 let _ = app.emit("bridge://queue", payload);
                 let _ = write_http_response(
                     &mut stream,
@@ -318,6 +375,7 @@ async fn handle_connection(mut stream: TcpStream, app: AppHandle) {
                 .await;
             }
             Err(err) => {
+                crate::logger::warn("bridge", None, format!("POST /api/queue bad JSON: {err}"));
                 let msg = format!(
                     r#"{{"queued":false,"error":"{}"}}"#,
                     err.to_string().replace('"', "'")

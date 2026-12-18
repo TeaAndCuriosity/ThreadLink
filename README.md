@@ -105,11 +105,11 @@ Every desktop installer (`Offline Setup`, `Legacy Setup`, `Portable ZIP`, and `S
 
 Download all packages from **[GitHub Releases](https://github.com/TeaAndCuriosity/ThreadLink/releases/latest)** or **[Microsoft Store](https://apps.microsoft.com/detail/9PFF8G3PQ4C0)**:
 
-- **Portable Edition (`ThreadLink-0.1.0-beta.4-portable-x64.zip`)**: Extract anywhere and run `ThreadLink.exe`. Settings, download history, plugins, icon packs, and WebView2 state stay self-contained inside `./data/` beside the executable.
-- **Slim Auto-Update Package (`ThreadLink-0.1.0-beta.4-app-x64.zip`)**: Compact in-place update archive containing only `ThreadLink.exe` and updated `extension\` files for fast silent upgrades from existing installs.
-- **Standard Offline Setup (`ThreadLink-0.1.0-beta.4-offline-setup-x64.exe`)**: Bundles Evergreen WebView2 Offline Installer, VC++ CRT, `ffmpeg.exe`, `yt-dlp.exe`, and `extension\`.
-- **Legacy Windows (< Windows 10) Setup (`ThreadLink-0.1.0-beta.4-legacy-win7-win8-setup-x64.exe`)**: Bundles Fixed Version WebView2 v109, VC++ CRT, `ffmpeg.exe`, `yt-dlp.exe`, and `extension\` for Windows 7 / 8 / 8.1 with zero internet required.
-- **Microsoft Store MSIX (`ThreadLink-0.1.0-beta.4-store-x64.msix`)**: Store-packaged MSIX (`nishantkumrmishra.ThreadLink`, Store ID `9PFF8G3PQ4C0`).
+- **Portable Edition (`ThreadLink-0.1.0-beta.5-portable-x64.zip`)**: Extract anywhere and run `ThreadLink.exe`. Settings, download history, plugins, icon packs, and WebView2 state stay self-contained inside `./data/` beside the executable.
+- **Slim Auto-Update Package (`ThreadLink-0.1.0-beta.5-app-x64.zip`)**: Compact in-place update archive containing only `ThreadLink.exe` and updated `extension\` files for fast silent upgrades from existing installs.
+- **Standard Offline Setup (`ThreadLink-0.1.0-beta.5-offline-setup-x64.exe`)**: Bundles Evergreen WebView2 Offline Installer, VC++ CRT, `ffmpeg.exe`, `yt-dlp.exe`, and `extension\`.
+- **Legacy Windows (< Windows 10) Setup (`ThreadLink-0.1.0-beta.5-legacy-win7-win8-setup-x64.exe`)**: Bundles Fixed Version WebView2 v109, VC++ CRT, `ffmpeg.exe`, `yt-dlp.exe`, and `extension\` for Windows 7 / 8 / 8.1 with zero internet required.
+- **Microsoft Store MSIX (`ThreadLink-0.1.0-beta.5-store-x64.msix`)**: Store-packaged MSIX (`nishantkumrmishra.ThreadLink`, Store ID `9PFF8G3PQ4C0`).
 - **Browser Extensions ZIP (`ThreadLink-Browser-Extensions.zip`)**: Standalone Chromium / Edge / Firefox extensions archive.
 - **GitHub Auto-Updater (`Options -> About`)**: Checks GitHub Releases (`TeaAndCuriosity/ThreadLink`) and downloads + installs the matching slim `-app-x64.zip` (or Setup `.exe` for major dependency updates) automatically.
 
@@ -129,7 +129,7 @@ npm.cmd run tauri dev
 npm.cmd run build
 
 # Build App Update ZIP, Portable ZIP, Offline Setup, Legacy Setup, Store MSIX & Browser Extensions ZIP into release\
-powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version "0.1.0-beta.4" -IncludeLegacy -IncludeStore
+powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Version "0.1.0-beta.5" -IncludeLegacy -IncludeStore
 ```
 
 ---

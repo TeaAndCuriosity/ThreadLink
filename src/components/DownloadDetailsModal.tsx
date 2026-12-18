@@ -200,9 +200,13 @@ export function DownloadDetailsPanel({
 
   const activeConnectionsNow = useMemo(() => {
     if (task.status !== "downloading") return 0;
+    if (focusedThread !== "all") {
+      const seg = segments[focusedThread];
+      return typeof seg === "number" && seg < 100 ? 1 : 0;
+    }
     const live = segments.filter((p) => p < 100).length;
     return live > 0 ? live : segments.length;
-  }, [segments, task.status]);
+  }, [segments, task.status, focusedThread]);
 
   const hoverPoint = hoverIdx !== null ? coords[hoverIdx] : null;
   const hoverSecondsAgo =

@@ -19,6 +19,33 @@ interface AddUrlFormProps {
   ) => Promise<void>;
 }
 
+function extractSafeClipboardUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\s\r\n]/.test(trimmed)) {
+    return null;
+  }
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    // Never auto-paste URLs containing embedded credentials/passwords
+    if (parsed.username || parsed.password) {
+      return null;
+    }
+    const host = parsed.hostname;
+    if (!host || (!host.includes(".") && host !== "localhost")) {
+      return null;
+    }
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
 export function AddUrlForm({
   downloadDir,
   categories,
@@ -36,14 +63,48 @@ export function AddUrlForm({
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const closingRef = useRef(false);
 
   useEffect(() => {
-    setTimeout(() => inputRef.current?.focus(), 40);
+    let cancelled = false;
+    const tryPrefillFromClipboard = async () => {
+      try {
+        const raw = await downloadClient.readClipboardText();
+        if (cancelled) return;
+        const safeUrl = extractSafeClipboardUrl(raw);
+        if (safeUrl) {
+          setUrlInput((prev) => (prev.trim() ? prev : safeUrl));
+          window.setTimeout(() => {
+            inputRef.current?.focus();
+            inputRef.current?.select();
+          }, 40);
+          return;
+        }
+      } catch {
+        // Ignore clipboard read errors
+      }
+      if (!cancelled) {
+        window.setTimeout(() => inputRef.current?.focus(), 40);
+      }
+    };
+
+    void tryPrefillFromClipboard();
+
+    const onWindowFocus = () => {
+      if (!inputRef.current?.value.trim()) {
+        void tryPrefillFromClipboard();
+      }
+    };
+    window.addEventListener("focus", onWindowFocus);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", onWindowFocus);
+    };
   }, []);
 
   // Keep native Add New Download subwindow compact (238px) and expand cleanly when options/dropdown open
   useEffect(() => {
-    if (!("__TAURI_INTERNALS__" in window)) return;
+    if (closingRef.current || !("__TAURI_INTERNALS__" in window)) return;
     const win = getCurrentWindow();
     if (win.label !== "add-url") return;
     const errExtra = errorMsg
@@ -91,18 +152,26 @@ export function AddUrlForm({
         saveTarget === "default" ? undefined : saveTarget,
         customDir,
       );
+      closingRef.current = true;
       setUrlInput("");
       setCustomDir(undefined);
       setLogin("");
       setPassword("");
       setAuthExpanded(false);
-      onCancel();
-      void downloadClient.closeSubwindow("add-url");
+      // In Tauri, open_subwindow("media-picker") or handleSmartUrlSubmit closes "add-url"
+      // cleanly from Rust; only call onCancel() in browser modal mode to avoid double-closing HWND.
+      if (!("__TAURI_INTERNALS__" in window)) {
+        onCancel();
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      if (!closingRef.current) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setBusy(false);
-      setStatusNote(null);
+      if (!closingRef.current) {
+        setBusy(false);
+        setStatusNote(null);
+      }
     }
   };
 
@@ -129,6 +198,7 @@ export function AddUrlForm({
 
   return (
     <form
+      autoComplete="off"
       style={{ display: "flex", flexDirection: "column", gap: 10, paddingTop: 2 }}
       onSubmit={(e) => void handleSubmit(e)}
     >
@@ -142,6 +212,12 @@ export function AddUrlForm({
             id="tl-add-url"
             ref={inputRef}
             type="url"
+            name="tl_download_source_url"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            data-form-type="other"
             className="kv-input-bare"
             placeholder="Paste any file, video, playlist, or channel URL..."
             value={urlInput}
@@ -226,6 +302,8 @@ export function AddUrlForm({
             <span>Login</span>
             <input
               type="text"
+              autoComplete="off"
+              spellCheck={false}
               className="fluent-input"
               value={login}
               onChange={(e) => setLogin(e.target.value)}
@@ -235,6 +313,7 @@ export function AddUrlForm({
             <span>Password</span>
             <input
               type="password"
+              autoComplete="new-password"
               className="fluent-input"
               value={password}
               onChange={(e) => setPassword(e.target.value)}

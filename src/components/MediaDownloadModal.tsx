@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { LogicalSize } from "@tauri-apps/api/dpi";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { DownloadTask, MediaEntry, MediaIndexResult } from "../types";
 import { cleanDownloadName } from "../utils/formatters";
 import CustomSelect from "./CustomSelect";
@@ -64,6 +66,36 @@ function formatDuration(secs: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+const AUDIO_FORMAT_OPTIONS: { value: string; label: string; hint: string; ext: string }[] = [
+  { value: "m4a", label: "M4A — AAC Audio", hint: "Native · Fastest", ext: "M4A" },
+  { value: "mp3", label: "MP3 — High Quality (VBR)", hint: "Universal", ext: "MP3" },
+  { value: "mp3_320", label: "MP3 — 320 kbps Studio", hint: "Max MP3", ext: "MP3" },
+  { value: "opus", label: "OPUS — High Efficiency", hint: "Compact", ext: "OPUS" },
+  { value: "flac", label: "FLAC — Lossless Audio", hint: "Lossless", ext: "FLAC" },
+  { value: "wav", label: "WAV — Uncompressed PCM", hint: "Raw PCM", ext: "WAV" },
+  { value: "ogg", label: "OGG — Vorbis Audio", hint: "Open", ext: "OGG" },
+];
+
+const AUDIO_VALUE_SET = new Set(AUDIO_FORMAT_OPTIONS.map((o) => o.value));
+
+const VIDEO_CONTAINER_OPTIONS: { value: "mp4" | "mkv" | "webm"; label: string }[] = [
+  { value: "mp4", label: "MP4" },
+  { value: "mkv", label: "MKV" },
+  { value: "webm", label: "WEBM" },
+];
+
+const LAST_AUDIO_FMT_KEY = "threadlink_last_audio_fmt_v1";
+
+function loadLastAudioFormat(): string {
+  try {
+    const saved = window.localStorage.getItem(LAST_AUDIO_FMT_KEY);
+    if (saved && AUDIO_VALUE_SET.has(saved)) return saved;
+  } catch {
+    // Ignore
+  }
+  return "mp3";
+}
+
 export function MediaDownloadPanel({
   result,
   loading,
@@ -74,6 +106,7 @@ export function MediaDownloadPanel({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [formatMode, setFormatMode] = useState<"video" | "audio">("video");
   const [quality, setQuality] = useState<string>("best");
+  const [videoContainer, setVideoContainer] = useState<"mp4" | "mkv" | "webm">("mp4");
   const [busy, setBusy] = useState(false);
 
   const downloadedIdSet = useMemo(() => {
@@ -102,14 +135,19 @@ export function MediaDownloadPanel({
     } else {
       setSelectedIds(new Set(result.entries.map((e) => e.id)));
     }
-    setFormatMode("video");
-    if (result.kind === "video" && result.availableHeights.length > 0) {
-      const top = result.availableHeights[0];
-      if (top >= 2160) setQuality("2160p");
-      else if (top >= 1080) setQuality("1080p");
-      else setQuality("best");
+    if (result.kind === "video" && result.availableHeights.length === 0) {
+      setFormatMode("audio");
+      setQuality(loadLastAudioFormat());
     } else {
-      setQuality("best");
+      setFormatMode("video");
+      if (result.kind === "video" && result.availableHeights.length > 0) {
+        const top = result.availableHeights[0];
+        if (top >= 2160) setQuality("2160p");
+        else if (top >= 1080) setQuality("1080p");
+        else setQuality("best");
+      } else {
+        setQuality("best");
+      }
     }
   }, [result, downloadedIdSet]);
 
@@ -120,14 +158,11 @@ export function MediaDownloadPanel({
 
   const qualityOptions = useMemo(() => {
     if (formatMode === "audio") {
-      return [
-        { value: "mp3", label: "MP3 — Best Audio Quality" },
-        { value: "m4a", label: "M4A — AAC Audio" },
-      ];
+      return AUDIO_FORMAT_OPTIONS;
     }
     const heights = result.availableHeights ?? [2160, 1440, 1080, 720, 480];
     return [
-      { value: "best", label: "Best Available (Auto Max)" },
+      { value: "best", label: "Best Available (Auto Max)", hint: "Auto", ext: videoContainer.toUpperCase() },
       ...heights
         .filter((h) => [2160, 1440, 1080, 720, 480, 360].includes(h))
         .map((h) => ({
@@ -140,25 +175,56 @@ export function MediaDownloadPanel({
                 : h === 1080
                   ? "Full HD (1080p)"
                   : `HD / SD (${h}p)`,
+          hint: `${h}p`,
+          ext: videoContainer.toUpperCase(),
         })),
     ];
-  }, [formatMode, result]);
+  }, [formatMode, result, videoContainer]);
 
   useEffect(() => {
-    if (formatMode === "audio" && quality !== "mp3" && quality !== "m4a") {
-      setQuality("mp3");
-    } else if (
-      formatMode === "video" &&
-      (quality === "mp3" || quality === "m4a")
-    ) {
+    if (formatMode === "audio" && !AUDIO_VALUE_SET.has(quality)) {
+      setQuality(loadLastAudioFormat());
+    } else if (formatMode === "video" && AUDIO_VALUE_SET.has(quality)) {
       setQuality("best");
     }
   }, [formatMode, quality]);
+
+  const handleSelectQuality = (val: string) => {
+    setQuality(val);
+    if (AUDIO_VALUE_SET.has(val)) {
+      try {
+        window.localStorage.setItem(LAST_AUDIO_FMT_KEY, val);
+      } catch {
+        // Ignore
+      }
+    }
+  };
 
   const isCollection = result.kind === "playlist" || result.entries.length > 1;
   const hasListParam =
     result.sourceUrl.includes("list=") && result.sourceUrl.includes("v=");
   const firstThumb = result.entries[0]?.thumbnail;
+
+  // Ensure the native playlist picker is tall enough to show at least 7 entries cleanly
+  useEffect(() => {
+    if (!isCollection || !("__TAURI_INTERNALS__" in window)) return;
+    const win = getCurrentWindow();
+    if (win.label !== "media-picker") return;
+    void (async () => {
+      try {
+        const [phys, scale] = await Promise.all([win.innerSize(), win.scaleFactor()]);
+        const logW = phys.width / (scale || 1);
+        const logH = phys.height / (scale || 1);
+        if (logW < 620 || logH < 600) {
+          await win.setSize(
+            new LogicalSize(Math.max(640, Math.round(logW)), Math.max(610, Math.round(logH))),
+          );
+        }
+      } catch {
+        // Ignore window resize errors
+      }
+    })();
+  }, [isCollection, result.entries.length]);
 
   const toggleAll = () => {
     if (selectedIds.size === result.entries.length) {
@@ -170,9 +236,13 @@ export function MediaDownloadPanel({
 
   const handleConfirm = async () => {
     if (selectedEntries.length === 0) return;
+    const resolvedQuality =
+      formatMode === "video" && videoContainer !== "mp4"
+        ? `${quality}:${videoContainer}`
+        : quality;
     setBusy(true);
     try {
-      await onDownload(selectedEntries, quality);
+      await onDownload(selectedEntries, resolvedQuality);
       onClose();
     } finally {
       setBusy(false);
@@ -283,9 +353,10 @@ export function MediaDownloadPanel({
       <div
         style={{
           display: "flex",
-          gap: 10,
+          gap: 8,
           alignItems: "center",
           justifyContent: "space-between",
+          flexWrap: "wrap",
         }}
       >
         <div className="settings-segmented">
@@ -296,7 +367,7 @@ export function MediaDownloadPanel({
             }`}
             onClick={() => setFormatMode("video")}
           >
-            Video (MP4)
+            Video
           </button>
           <button
             type="button"
@@ -309,14 +380,31 @@ export function MediaDownloadPanel({
           </button>
         </div>
 
+        {formatMode === "video" && (
+          <div className="settings-segmented" aria-label="Video container">
+            {VIDEO_CONTAINER_OPTIONS.map((c) => (
+              <button
+                key={c.value}
+                type="button"
+                className={`settings-seg-btn ${
+                  videoContainer === c.value ? "is-active" : ""
+                }`}
+                onClick={() => setVideoContainer(c.value)}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {isCollection && (
-          <div style={{ display: "flex", gap: 8, alignItems: "center", flex: 1 }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flex: 1, minWidth: 210 }}>
             <div style={{ flex: 1 }}>
               <CustomSelect
-                ariaLabel="Quality"
+                ariaLabel="Quality or Format"
                 value={quality}
                 options={qualityOptions}
-                onChange={setQuality}
+                onChange={handleSelectQuality}
               />
             </div>
             <button
@@ -332,7 +420,7 @@ export function MediaDownloadPanel({
         )}
       </div>
 
-      {/* Single-Video Direct Quality List (no raw HTML radios) */}
+      {/* Single-Video / Audio Direct Quality & Format List */}
       {!isCollection && (
         <div
           style={{
@@ -349,9 +437,9 @@ export function MediaDownloadPanel({
                 key={opt.value}
                 role="button"
                 tabIndex={0}
-                onClick={() => setQuality(opt.value)}
+                onClick={() => handleSelectQuality(opt.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") setQuality(opt.value);
+                  if (e.key === "Enter" || e.key === " ") handleSelectQuality(opt.value);
                 }}
                 style={{
                   display: "flex",
@@ -378,7 +466,7 @@ export function MediaDownloadPanel({
                   className="mono-sm"
                   style={{ color: "var(--on-surface-variant)" }}
                 >
-                  {formatMode === "audio" ? opt.value.toUpperCase() : "MP4"}
+                  {formatMode === "audio" ? opt.hint : opt.ext}
                 </span>
               </div>
             );
@@ -506,7 +594,7 @@ export function MediaDownloadPanel({
                   ? ` · ${downloadedIdSet.size} already downloaded`
                   : ""
               }`
-            : "Automatically picks best matching quality"}
+            : "Auto-converts via FFmpeg if native format is unavailable"}
         </span>
         <div style={{ display: "flex", gap: 8 }}>
           <button

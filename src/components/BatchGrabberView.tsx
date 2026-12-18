@@ -82,6 +82,8 @@ export default function BatchGrabberView({ onQueueUrls }: BatchGrabberViewProps)
       >
         <textarea
           className="kv-input"
+          autoComplete="off"
+          spellCheck={false}
           style={{
             flex: 1,
             height: "auto",

@@ -15,6 +15,7 @@
   let currentMedia = null;
   let currentKind = "video";
   let floatingAudioAnchor = false;
+  let floatingCollectionCtx = null;
   let hostEl = null;
   let shadow = null;
   let menuOpen = false;
@@ -407,6 +408,85 @@
     ].some((d) => host === d || host.endsWith(`.${d}`));
   }
 
+  function detectCollectionContext() {
+    if (window.self !== window.top) return null;
+    try {
+      const u = new URL(location.href);
+      const host = u.hostname.toLowerCase();
+      const path = u.pathname;
+      const isYt =
+        host === "youtube.com" ||
+        host.endsWith(".youtube.com") ||
+        host === "youtu.be";
+
+      if (isYt) {
+        const listId = u.searchParams.get("list") || "";
+        const validList = listId.length >= 10 && /^[A-Za-z0-9_-]+$/.test(listId);
+
+        if (path === "/playlist" && validList) {
+          return {
+            kind: "playlist_page",
+            label: "Download Playlist",
+            url: location.href,
+            listId
+          };
+        }
+
+        if ((path === "/watch" || path === "/watch/") && validList) {
+          return {
+            kind: "watch_playlist",
+            label: "Download Whole Playlist",
+            url: `https://www.youtube.com/playlist?list=${listId}`,
+            listId
+          };
+        }
+
+        // Channel pages: /@handle, /channel/UC..., /c/Name, /user/Name (+ optional subtab)
+        const chanMatch = path.match(
+          /^(\/@[^/?#]+|\/channel\/[^/?#]+|\/c\/[^/?#]+|\/user\/[^/?#]+)(?:\/(featured|videos|shorts|streams|playlists|releases|podcasts|live))?\/?$/i
+        );
+        if (chanMatch) {
+          const baseUrl = `${u.origin}${chanMatch[1]}`;
+          return {
+            kind: "channel_page",
+            label: "Download Channel",
+            baseUrl,
+            url: `${baseUrl}/videos`
+          };
+        }
+      }
+
+      if (host === "soundcloud.com" || host.endsWith(".soundcloud.com")) {
+        if (/^\/[^/]+\/sets\/[^/]+/i.test(path)) {
+          return {
+            kind: "playlist_page",
+            label: "Download Playlist",
+            url: location.href
+          };
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  function sendCollectionIndex(targetUrl, title, feedbackOk = "Opened Playlist Picker") {
+    showPillFeedback("Opening in ThreadLink...");
+    safeSendMessage(
+      {
+        type: "openMediaIndexFromOverlay",
+        url: targetUrl,
+        title: cleanMediaTitle(title || document.title)
+      },
+      (resp, lastErr) => {
+        if (lastErr || !resp?.ok) {
+          showPillFeedback("Open ThreadLink first");
+        } else {
+          showPillFeedback(feedbackOk);
+        }
+      }
+    );
+  }
+
   function isAudioOnlyHost() {
     const host = location.hostname.toLowerCase();
     return (
@@ -690,6 +770,11 @@
     return items;
   }
 
+  function getDefaultPillLabel() {
+    if (floatingCollectionCtx) return floatingCollectionCtx.label;
+    return isAudioOnlyHost() ? "Download Audio" : "Download Video";
+  }
+
   function showPillFeedback(text) {
     if (!shadow) return;
     const lbl = shadow.getElementById("tl-lbl");
@@ -700,7 +785,7 @@
       if (!shadow) return;
       const el = shadow.getElementById("tl-lbl");
       if (el) {
-        el.textContent = isAudioOnlyHost() ? "Download Audio" : "Download Video";
+        el.textContent = getDefaultPillLabel();
       }
     }, 2000);
   }
@@ -735,6 +820,36 @@
     titleEl.title = cleanTitle;
 
     listEl.innerHTML = "";
+
+    // Dedicated Channel page dropdown: Videos / Shorts / Live Streams
+    if (floatingCollectionCtx?.kind === "channel_page") {
+      const base = floatingCollectionCtx.baseUrl;
+      const channelActions = [
+        { label: "Download All Videos", badge: "Videos", url: `${base}/videos` },
+        { label: "Download Channel Shorts", badge: "Shorts", url: `${base}/shorts` },
+        { label: "Download Live Streams", badge: "Live", url: `${base}/streams` }
+      ];
+      for (const act of channelActions) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "tl-item is-accent";
+        const left = document.createElement("span");
+        left.className = "tl-item-label";
+        left.textContent = act.label;
+        const right = document.createElement("span");
+        right.className = "tl-item-badge";
+        right.textContent = act.badge;
+        btn.appendChild(left);
+        btn.appendChild(right);
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          setMenuOpen(false);
+          sendCollectionIndex(act.url, cleanTitle, "Opened Channel Picker");
+        });
+        listEl.appendChild(btn);
+      }
+      return;
+    }
 
     if (
       isMediaHostPage() &&
@@ -798,6 +913,35 @@
       });
 
       listEl.appendChild(btn);
+    }
+
+    // Promote "Download Whole Playlist" inside the video dropdown whenever watching inside a playlist
+    const colCtx = detectCollectionContext();
+    if (colCtx?.kind === "watch_playlist") {
+      const div = document.createElement("div");
+      div.className = "tl-divider";
+      listEl.appendChild(div);
+
+      const plBtn = document.createElement("button");
+      plBtn.type = "button";
+      plBtn.className = "tl-item is-accent";
+
+      const left = document.createElement("span");
+      left.className = "tl-item-label";
+      left.textContent = "Download Whole Playlist";
+
+      const right = document.createElement("span");
+      right.className = "tl-item-badge";
+      right.textContent = "Playlist";
+
+      plBtn.appendChild(left);
+      plBtn.appendChild(right);
+      plBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        setMenuOpen(false);
+        sendCollectionIndex(colCtx.url, cleanTitle, "Opened Playlist Picker");
+      });
+      listEl.appendChild(plBtn);
     }
   }
 
@@ -992,6 +1136,17 @@
           font-variant-numeric: tabular-nums;
           flex-shrink: 0;
         }
+        .tl-item.is-accent .tl-item-label {
+          color: #0067c0;
+          font-weight: 500;
+        }
+        .tl-item.is-accent .tl-item-badge {
+          color: #0067c0;
+          font-weight: 500;
+        }
+        .tl-chev.is-hidden {
+          display: none;
+        }
         .tl-divider {
           height: 1px;
           margin: 4px 6px;
@@ -1037,6 +1192,10 @@
           }
           .tl-item-badge {
             color: #a1a1aa;
+          }
+          .tl-item.is-accent .tl-item-label,
+          .tl-item.is-accent .tl-item-badge {
+            color: #60cdff;
           }
         }
       `;
@@ -1091,6 +1250,11 @@
 
     mainBtn.addEventListener("click", (e) => {
       e.stopPropagation();
+      if (floatingCollectionCtx?.kind === "playlist_page") {
+        setMenuOpen(false);
+        sendCollectionIndex(floatingCollectionCtx.url, document.title, "Opened Playlist Picker");
+        return;
+      }
       setMenuOpen(!menuOpen);
     });
 
@@ -1142,16 +1306,26 @@
   }
 
   function positionOverlayOver(el) {
-    if (!el || (!floatingAudioAnchor && !document.contains(el)) || dismissedForUrl === location.href) {
+    if (
+      !el ||
+      (!floatingAudioAnchor && !floatingCollectionCtx && !document.contains(el)) ||
+      dismissedForUrl === location.href
+    ) {
       if (hostEl) hostEl.style.display = "none";
       return;
     }
 
-    const barWidth = 178;
+    const barWidth = floatingCollectionCtx ? 188 : 178;
     let topPos = 14;
     let leftPos = Math.max(8, window.innerWidth - barWidth - 18);
 
-    if (floatingAudioAnchor) {
+    if (floatingCollectionCtx) {
+      const masthead = document.querySelector("#masthead-container");
+      topPos = masthead
+        ? Math.max(12, masthead.getBoundingClientRect().bottom + 12)
+        : 16;
+      leftPos = Math.max(12, window.innerWidth - barWidth - 22);
+    } else if (floatingAudioAnchor) {
       const bottomBarTop = findStickyBottomPlayerTop();
       topPos =
         bottomBarTop < window.innerHeight - 20
@@ -1184,8 +1358,12 @@
     if (!feedbackTimer) {
       const lbl = shadow.getElementById("tl-lbl");
       if (lbl) {
-        lbl.textContent = isAudioOnlyHost() ? "Download Audio" : "Download Video";
+        lbl.textContent = getDefaultPillLabel();
       }
+    }
+    const chev = shadow.querySelector(".tl-chev");
+    if (chev) {
+      chev.classList.toggle("is-hidden", floatingCollectionCtx?.kind === "playlist_page");
     }
     const menu = shadow.getElementById("tl-menu");
     if (menu) {
@@ -1252,7 +1430,14 @@
 
   function findLargestVisibleMedia() {
     floatingAudioAnchor = false;
+    floatingCollectionCtx = null;
     const isTopFrame = window.self === window.top;
+    const colCtx = detectCollectionContext();
+    if (colCtx && (colCtx.kind === "playlist_page" || colCtx.kind === "channel_page")) {
+      floatingCollectionCtx = colCtx;
+      currentKind = "video";
+      return document.documentElement;
+    }
     let bestVideo = null;
     let bestArea = 0;
     for (const v of collectAllMediaElements("video")) {
@@ -1340,6 +1525,7 @@
           Boolean(currentMedia.controls) ||
           (!currentMedia.muted && Number.isFinite(currentMedia.duration) && currentMedia.duration > 3));
       if (
+        !floatingCollectionCtx &&
         domSources.length === 0 &&
         cachedNetStreams.length === 0 &&
         !hasCapturedAudioStream() &&
@@ -1350,7 +1536,7 @@
         return;
       }
       positionOverlayOver(currentMedia);
-      if (isMediaHostPage() || cachedNetStreams.some((s) => s.isHls)) {
+      if (!floatingCollectionCtx && (isMediaHostPage() || cachedNetStreams.some((s) => s.isHls))) {
         requestLiveFormats(false);
       }
     });

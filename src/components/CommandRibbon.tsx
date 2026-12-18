@@ -22,7 +22,11 @@ type MenuId = "tasks" | "file" | "downloads" | "view" | "devices" | "help";
 interface CommandRibbonProps {
   activeNav: MainNavView;
   selectedTask: DownloadTask | null;
+  selectedCount: number;
+  canResumeSelected: boolean;
+  canPauseSelected: boolean;
   activeCount: number;
+  queuedCount: number;
   pausedOrQueuedCount: number;
   completedCount: number;
   resolvedDark: boolean;
@@ -49,7 +53,11 @@ interface CommandRibbonProps {
 export default function CommandRibbon({
   activeNav,
   selectedTask,
+  selectedCount,
+  canResumeSelected,
+  canPauseSelected,
   activeCount,
+  queuedCount,
   pausedOrQueuedCount,
   completedCount,
   resolvedDark,
@@ -107,12 +115,8 @@ export default function CommandRibbon({
     };
   }, [openMenu, ribbonMenu]);
 
-  const canResumeSelected =
-    !!selectedTask &&
-    selectedTask.status !== "downloading" &&
-    selectedTask.status !== "completed";
-  const canPauseSelected =
-    !!selectedTask && selectedTask.status === "downloading";
+  const hasActiveOrQueued = activeCount > 0 || queuedCount > 0;
+  const hasSelection = selectedCount > 0 || !!selectedTask;
 
   const closeAnd = (fn: () => void) => {
     setOpenMenu(null);
@@ -217,7 +221,7 @@ export default function CommandRibbon({
                     <button
                       type="button"
                       className="dropdown-menu-item"
-                      disabled={activeCount === 0}
+                      disabled={!hasActiveOrQueued}
                       onClick={() => closeAnd(onPauseAll)}
                     >
                       <span>Stop Queue</span>
@@ -291,7 +295,7 @@ export default function CommandRibbon({
                     <button
                       type="button"
                       className="dropdown-menu-item"
-                      disabled={!selectedTask}
+                      disabled={!hasSelection}
                       onClick={() => closeAnd(onDeleteSelected)}
                     >
                       <span>Delete Selected</span>
@@ -300,7 +304,7 @@ export default function CommandRibbon({
                     <button
                       type="button"
                       className="dropdown-menu-item"
-                      disabled={activeCount === 0}
+                      disabled={!hasActiveOrQueued}
                       onClick={() => closeAnd(onPauseAll)}
                     >
                       <span>Stop All Downloads</span>
@@ -438,9 +442,9 @@ export default function CommandRibbon({
         {renderBtn(
           "stopAll",
           "Stop All",
-          "Stop All Active Downloads",
+          "Stop All Active & Queued Downloads",
           onPauseAll,
-          activeCount === 0,
+          !hasActiveOrQueued,
         )}
 
         {showGroup2 && showGroup3 && <div className="ribbon-divider" />}
@@ -448,9 +452,9 @@ export default function CommandRibbon({
         {renderBtn(
           "delete",
           "Delete",
-          "Delete Selected Item",
+          "Delete Selected Item(s)",
           onDeleteSelected,
-          !selectedTask,
+          !hasSelection,
         )}
         {renderBtn(
           "clearDone",
@@ -475,7 +479,7 @@ export default function CommandRibbon({
           "Stop Queue",
           "Stop Active Queue",
           onPauseAll,
-          activeCount === 0,
+          !hasActiveOrQueued,
         )}
         {renderBtn(
           "devices",

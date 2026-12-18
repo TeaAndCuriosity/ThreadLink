@@ -130,6 +130,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   iconPack: "fluent",
   autoCheckUpdates: true,
   betaUpdates: true,
+  clipboardPlaylistMonitor: true,
 };
 
 function resolveFontStack(font: string): string {
@@ -233,6 +234,42 @@ function inferCategoryFromMime(mime: string): string | null {
   return null;
 }
 
+function parseMediaFormatMeta(quality?: string): {
+  isAudio: boolean;
+  ext: string;
+  mimeType: string;
+} {
+  const q = (quality || "best").trim().toLowerCase();
+  switch (q) {
+    case "mp3":
+    case "mp3_320":
+    case "mp3_192":
+      return { isAudio: true, ext: "mp3", mimeType: "audio/mpeg" };
+    case "m4a":
+    case "aac":
+      return { isAudio: true, ext: "m4a", mimeType: "audio/mp4" };
+    case "opus":
+      return { isAudio: true, ext: "opus", mimeType: "audio/opus" };
+    case "flac":
+      return { isAudio: true, ext: "flac", mimeType: "audio/flac" };
+    case "wav":
+      return { isAudio: true, ext: "wav", mimeType: "audio/wav" };
+    case "ogg":
+    case "vorbis":
+      return { isAudio: true, ext: "ogg", mimeType: "audio/ogg" };
+    default: {
+      const container = q.includes(":") ? q.split(":")[1] : "mp4";
+      if (container === "mkv") {
+        return { isAudio: false, ext: "mkv", mimeType: "video/x-matroska" };
+      }
+      if (container === "webm") {
+        return { isAudio: false, ext: "webm", mimeType: "video/webm" };
+      }
+      return { isAudio: false, ext: "mp4", mimeType: "video/mp4" };
+    }
+  }
+}
+
 function renderNavIcon(icon: NavIconId) {
   switch (icon) {
     case "all":
@@ -261,6 +298,10 @@ export default function App() {
     ...DEFAULT_SETTINGS,
     ...readJson<Partial<AppSettings>>(STORAGE_KEYS.settings, {}),
   }));
+  const settingsRef = useRef<AppSettings>(settings);
+  settingsRef.current = settings;
+  const clipboardIndexingRef = useRef<boolean>(false);
+  const indexingUrlSetRef = useRef<Set<string>>(new Set());
   const [systemDark, setSystemDark] = useState<boolean>(() =>
     window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
@@ -291,9 +332,18 @@ export default function App() {
   const tasksRef = useRef<DownloadTask[]>(tasks);
   tasksRef.current = tasks;
   const completedNotifiedIdsRef = useRef<Set<string>>(new Set());
+  const failedNotifiedIdsRef = useRef<Set<string>>(new Set());
+  const batchCompletedRef = useRef<{
+    count: number;
+    failed: number;
+    totalBytes: number;
+    lastNotice: CompletedDownloadNotice | null;
+  }>({ count: 0, failed: 0, totalBytes: 0, lastNotice: null });
   const [speedHistory, setSpeedHistory] = useState<Record<string, number[]>>(
     () => readJson<Record<string, number[]>>(STORAGE_KEYS.speedHistory, {}),
   );
+  const speedHistoryRef = useRef<Record<string, number[]>>(speedHistory);
+  speedHistoryRef.current = speedHistory;
   const lastSpeedSampleAtRef = useRef<Record<string, number>>({});
   const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
   const [deleteConfirmIds, setDeleteConfirmIds] = useState<string[]>([]);
@@ -576,31 +626,98 @@ export default function App() {
     })();
   }, [isTauri, isMainWindow, tasks]);
 
-  // Persist tasks (main window only writes, sub-windows read)
+  // Persist tasks (throttled while actively downloading to eliminate 18x/sec JSON.stringify UI stutter)
+  const lastTasksPersistAtRef = useRef<number>(0);
+  const tasksPersistTimerRef = useRef<number | null>(null);
+  const lastTasksSyncEmitAtRef = useRef<number>(0);
   useEffect(() => {
     if (!isMainWindow) return;
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.tasks, JSON.stringify(tasks));
-    } catch {
-      // Ignore quota
-    }
-    if (isTauri) {
-      void emit("tasks://synced", tasks);
+    const anyActive = tasks.some((t) => t.status === "downloading");
+    const now = Date.now();
+
+    const flushTasks = (list: DownloadTask[]) => {
+      lastTasksPersistAtRef.current = Date.now();
+      try {
+        window.localStorage.setItem(STORAGE_KEYS.tasks, JSON.stringify(list));
+      } catch {
+        // Ignore quota
+      }
+      if (isTauri) {
+        lastTasksSyncEmitAtRef.current = Date.now();
+        void emit("tasks://synced", list);
+      }
+    };
+
+    if (!anyActive || now - lastTasksPersistAtRef.current >= 1200) {
+      if (tasksPersistTimerRef.current !== null) {
+        window.clearTimeout(tasksPersistTimerRef.current);
+        tasksPersistTimerRef.current = null;
+      }
+      flushTasks(tasks);
+    } else {
+      if (isTauri && now - lastTasksSyncEmitAtRef.current >= 650) {
+        lastTasksSyncEmitAtRef.current = now;
+        void emit("tasks://synced", tasks);
+      }
+      if (tasksPersistTimerRef.current === null) {
+        tasksPersistTimerRef.current = window.setTimeout(() => {
+          tasksPersistTimerRef.current = null;
+          flushTasks(tasksRef.current);
+        }, 1200);
+      }
     }
   }, [tasks, isMainWindow, isTauri]);
 
-  // Persist speed history so Live Transfer displays Avg/Peak & curve even after completion
+  // Persist speed history (throttled every 2s during active downloads)
+  const lastSpeedPersistAtRef = useRef<number>(0);
+  const speedPersistTimerRef = useRef<number | null>(null);
   useEffect(() => {
     if (!isMainWindow) return;
-    try {
-      window.localStorage.setItem(
-        STORAGE_KEYS.speedHistory,
-        JSON.stringify(speedHistory),
-      );
-    } catch {
-      // Ignore quota
+    const now = Date.now();
+    const flushSpeed = (hist: Record<string, number[]>) => {
+      lastSpeedPersistAtRef.current = Date.now();
+      try {
+        window.localStorage.setItem(
+          STORAGE_KEYS.speedHistory,
+          JSON.stringify(hist),
+        );
+      } catch {
+        // Ignore quota
+      }
+    };
+    if (now - lastSpeedPersistAtRef.current >= 2000) {
+      if (speedPersistTimerRef.current !== null) {
+        window.clearTimeout(speedPersistTimerRef.current);
+        speedPersistTimerRef.current = null;
+      }
+      flushSpeed(speedHistory);
+    } else if (speedPersistTimerRef.current === null) {
+      speedPersistTimerRef.current = window.setTimeout(() => {
+        speedPersistTimerRef.current = null;
+        flushSpeed(speedHistoryRef.current);
+      }, 2000);
     }
   }, [speedHistory, isMainWindow]);
+
+  useEffect(() => {
+    if (!isMainWindow) return;
+    const onBeforeUnload = () => {
+      try {
+        window.localStorage.setItem(
+          STORAGE_KEYS.tasks,
+          JSON.stringify(tasksRef.current),
+        );
+        window.localStorage.setItem(
+          STORAGE_KEYS.speedHistory,
+          JSON.stringify(speedHistoryRef.current),
+        );
+      } catch {
+        // Ignore
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isMainWindow]);
 
   useEffect(() => {
     if (!folderNotice) return;
@@ -739,6 +856,50 @@ export default function App() {
   useEffect(() => {
     if (!isTauri || (!isMainWindow && windowLabel !== "details")) return;
     let unlisten: (() => void) | undefined;
+    const pendingProgress = new Map<string, DownloadProgressEvent>();
+    let flushTimer: number | null = null;
+
+    const flushPendingProgress = () => {
+      flushTimer = null;
+      if (pendingProgress.size === 0) return;
+      const batch = new Map(pendingProgress);
+      pendingProgress.clear();
+
+      setTasks((prev) => {
+        let changed = false;
+        const next = prev.map((t) => {
+          const p = batch.get(t.id);
+          if (!p) return t;
+          changed = true;
+          return {
+            ...t,
+            downloadedBytes:
+              p.downloadedBytes > 0 ? p.downloadedBytes : t.downloadedBytes,
+            totalBytes: p.totalBytes > 0 ? p.totalBytes : t.totalBytes,
+            speedBps: p.speedBps,
+            status: p.status,
+            savePath: p.savePath || t.savePath,
+            threads:
+              p.segmentProgress.length > 0
+                ? p.segmentProgress.length
+                : t.threads,
+            segmentProgress:
+              p.segmentProgress.length > 0
+                ? p.segmentProgress
+                : t.segmentProgress,
+            error: p.error,
+          };
+        });
+        return changed ? next : prev;
+      });
+    };
+
+    const scheduleProgressFlush = () => {
+      if (flushTimer !== null) return;
+      const delayMs = document.hidden ? 900 : 300;
+      flushTimer = window.setTimeout(flushPendingProgress, delayMs);
+    };
+
     void listen<DownloadProgressEvent>("download://progress", (event) => {
       const p = event.payload;
       const pre = prefetchMapRef.current[p.taskId];
@@ -785,8 +946,9 @@ export default function App() {
         });
         return;
       }
-      // Detect completion synchronously via tasksRef (React 19 batches setTasks updaters asynchronously)
+      // Detect completion/failure synchronously via tasksRef (React 19 batches setTasks updaters asynchronously)
       let newlyCompleted: CompletedDownloadNotice | null = null;
+      let newlyFailed = false;
       if (
         isMainWindow &&
         p.status === "completed" &&
@@ -806,54 +968,95 @@ export default function App() {
                 ? p.downloadedBytes
                 : prevTask.downloadedBytes),
           };
+          batchCompletedRef.current.count += 1;
+          batchCompletedRef.current.totalBytes += newlyCompleted.totalBytes;
+          batchCompletedRef.current.lastNotice = newlyCompleted;
+        }
+      } else if (
+        isMainWindow &&
+        p.status === "failed" &&
+        !failedNotifiedIdsRef.current.has(p.taskId)
+      ) {
+        const prevTask = tasksRef.current.find((t) => t.id === p.taskId);
+        if (prevTask && prevTask.status !== "failed") {
+          failedNotifiedIdsRef.current.add(p.taskId);
+          newlyFailed = true;
+          batchCompletedRef.current.failed += 1;
         }
       }
 
-      setTasks((prev) =>
-        prev.map((t) => {
-          if (t.id !== p.taskId) return t;
-          return {
-            ...t,
-            downloadedBytes:
-              p.downloadedBytes > 0 ? p.downloadedBytes : t.downloadedBytes,
-            totalBytes: p.totalBytes > 0 ? p.totalBytes : t.totalBytes,
-            speedBps: p.speedBps,
-            status: p.status,
-            savePath: p.savePath || t.savePath,
-            threads:
-              p.segmentProgress.length > 0
-                ? p.segmentProgress.length
-                : t.threads,
-            segmentProgress:
-              p.segmentProgress.length > 0
-                ? p.segmentProgress
-                : t.segmentProgress,
-            error: p.error,
-          };
-        }),
-      );
+      // Coalesce active "downloading" ticks to cut WebView2 React re-renders 4x-12x;
+      // flush terminal state transitions (completed/failed/paused) immediately.
+      pendingProgress.set(p.taskId, p);
+      if (p.status !== "downloading") {
+        if (flushTimer !== null) {
+          window.clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+        flushPendingProgress();
+      } else {
+        scheduleProgressFlush();
+      }
 
-      if (isMainWindow && newlyCompleted) {
-        const notice: CompletedDownloadNotice = newlyCompleted;
-        const hideDlg =
-          window.localStorage.getItem(HIDE_COMPLETE_DLG_KEY) === "true";
-        if (hideDlg) {
-          void downloadClient.closeSubwindow("details");
-        } else {
-          window.localStorage.setItem(
-            STORAGE_KEYS.completedNotice,
-            JSON.stringify(notice),
-          );
-          void emit("complete://notice", notice);
-          void downloadClient.openSubwindow({
-            label: "download-complete",
-            title: "Download complete",
-            width: 520,
-            height: 318,
-            minWidth: 460,
-            minHeight: 295,
-            resizable: false,
-          });
+      if (isMainWindow && (newlyCompleted || newlyFailed)) {
+        // Only open "Download complete" once ALL queued & downloading tasks in the current batch finish
+        const remainingInQueue = tasksRef.current.some(
+          (t) =>
+            t.id !== p.taskId &&
+            (t.status === "downloading" || t.status === "queued"),
+        );
+        const hasPendingDispatch = Array.from(dispatchingIdsRef.current).some(
+          (did) => did !== p.taskId,
+        );
+        if (!remainingInQueue && !hasPendingDispatch) {
+          const batch = batchCompletedRef.current;
+          if (batch.count > 0 && batch.lastNotice) {
+            const hideDlg =
+              window.localStorage.getItem(HIDE_COMPLETE_DLG_KEY) === "true";
+            const summaryNotice: CompletedDownloadNotice =
+              batch.count === 1 && batch.failed === 0
+                ? batch.lastNotice
+                : {
+                    ...batch.lastNotice,
+                    totalBytes: batch.totalBytes,
+                    batchCount: batch.count,
+                    failedCount: batch.failed,
+                  };
+            batchCompletedRef.current = {
+              count: 0,
+              failed: 0,
+              totalBytes: 0,
+              lastNotice: null,
+            };
+            if (hideDlg) {
+              void downloadClient.closeSubwindow("details");
+            } else {
+              window.localStorage.setItem(
+                STORAGE_KEYS.completedNotice,
+                JSON.stringify(summaryNotice),
+              );
+              void emit("complete://notice", summaryNotice);
+              void downloadClient.openSubwindow({
+                label: "download-complete",
+                title:
+                  (summaryNotice.batchCount ?? 1) > 1
+                    ? "All downloads complete"
+                    : "Download complete",
+                width: 520,
+                height: 318,
+                minWidth: 460,
+                minHeight: 295,
+                resizable: false,
+              });
+            }
+          } else {
+            batchCompletedRef.current = {
+              count: 0,
+              failed: 0,
+              totalBytes: 0,
+              lastNotice: null,
+            };
+          }
         }
       }
       if (p.status === "downloading") {
@@ -871,6 +1074,7 @@ export default function App() {
       unlisten = fn;
     });
     return () => {
+      if (flushTimer !== null) window.clearTimeout(flushTimer);
       unlisten?.();
     };
   }, [isTauri, isMainWindow, windowLabel]);
@@ -1063,6 +1267,8 @@ export default function App() {
         threads: effectiveThreads,
         organizeByCategory: false,
         skipExistingFiles: engineConfig.skipExistingFiles,
+        autoVerifyChecksum: engineConfig.autoVerifyChecksum,
+        autoExtractArchives: engineConfig.autoExtractArchives,
       });
 
       setTasks((prev) =>
@@ -1078,9 +1284,8 @@ export default function App() {
   const handleQueueMediaEntries = useCallback(
     async (entries: MediaEntry[], quality: string) => {
       if (entries.length === 0) return;
-      const isAudio = quality === "mp3" || quality === "m4a";
-      const ext = isAudio ? quality : "mp4";
-      const targetCategory = isAudio ? "rhythm" : "videos";
+      const fmt = parseMediaFormatMeta(quality);
+      const targetCategory = fmt.isAudio ? "rhythm" : "videos";
       const resolvedDir = await resolveAndPrepareCategoryDir(
         targetCategory,
         undefined,
@@ -1094,16 +1299,16 @@ export default function App() {
         return {
           id: taskId,
           url: entry.url,
-          fileName: `${cleanTitle}.${ext}`,
+          fileName: `${cleanTitle}.${fmt.ext}`,
           category: targetCategory,
-          mimeType: isAudio ? "audio/mpeg" : "video/mp4",
+          mimeType: fmt.mimeType,
           totalBytes: 0,
           downloadedBytes: 0,
           speedBps: 0,
           status: "queued",
           threads: mediaThreads,
           supportsRanges: true,
-          savePath: `${resolvedDir}\\${cleanTitle}.${ext}`,
+          savePath: `${resolvedDir}\\${cleanTitle}.${fmt.ext}`,
           segmentProgress: Array.from({ length: mediaThreads }, () => 0),
           addedAt: new Date().toLocaleTimeString(),
           mediaQuality: quality,
@@ -1118,11 +1323,23 @@ export default function App() {
         return next;
       });
 
+      downloadClient.logEvent(
+        "info",
+        "queue",
+        `QUEUED ${newTasks.length} media item(s) quality=${quality} threads=${mediaThreads} maxConcurrent=${Math.max(1, Math.min(3, engineConfig.maxConcurrentDownloads || 3))}`,
+        newTasks.length === 1 ? newTasks[0].id : undefined,
+      );
+
       if (newTasks.length === 1) {
         openTransferWindowForTask(newTasks[0].id);
       }
     },
-    [engineConfig.threadsPerFile, openTransferWindowForTask, resolveAndPrepareCategoryDir],
+    [
+      engineConfig.maxConcurrentDownloads,
+      engineConfig.threadsPerFile,
+      openTransferWindowForTask,
+      resolveAndPrepareCategoryDir,
+    ],
   );
 
   const handleQueueBatchUrls = useCallback(
@@ -1160,6 +1377,11 @@ export default function App() {
         });
       }
       if (queued.length > 0) {
+        downloadClient.logEvent(
+          "info",
+          "queue",
+          `BATCH queued ${queued.length} URL(s) threads=${threads}`,
+        );
         setTasks((prev) => [...queued, ...prev]);
         setSelectedTaskIds([queued[0].id]);
       }
@@ -1206,6 +1428,12 @@ export default function App() {
           (dId) => dId !== id,
         ).length;
         if (activeCount + dispatchingCount >= maxConcurrent) {
+          downloadClient.logEvent(
+            "debug",
+            "queue",
+            `WAITING slot busy (${activeCount + dispatchingCount}/${maxConcurrent}) -> kept queued "${target.fileName}"`,
+            id,
+          );
           setTasks((prev) =>
             prev.map((t) =>
               t.id === id && t.status !== "completed"
@@ -1224,12 +1452,15 @@ export default function App() {
           undefined,
           true,
         );
+        // Update tasksRef optimistically alongside setTasks so concurrent queue ticks never double-dispatch
+        tasksRef.current = tasksRef.current.map((t) =>
+          t.id === id ? { ...t, status: "downloading", error: undefined } : t,
+        );
         setTasks((prev) =>
           prev.map((t) =>
             t.id === id ? { ...t, status: "downloading", error: undefined } : t,
           ),
         );
-        dispatchingIdsRef.current.delete(id);
         if (target.id.startsWith("media_")) {
           const cleanTitle = cleanDownloadName(
             target.fileName.replace(/\.[^.]+$/, ""),
@@ -1242,8 +1473,9 @@ export default function App() {
             quality: target.mediaQuality || "best",
             downloadDir: resolvedDir,
             organizeByCategory: false,
-            threads: Math.max(6, engineConfig.threadsPerFile),
+            threads: Math.max(1, Math.min(24, engineConfig.threadsPerFile)),
             referrer: target.referrer,
+            skipExistingFiles: engineConfig.skipExistingFiles,
           });
           return;
         }
@@ -1255,9 +1487,12 @@ export default function App() {
           threads: target.threads,
           organizeByCategory: false,
           skipExistingFiles: engineConfig.skipExistingFiles,
+          autoVerifyChecksum: engineConfig.autoVerifyChecksum,
+          autoExtractArchives: engineConfig.autoExtractArchives,
         });
-      } finally {
+      } catch (err) {
         dispatchingIdsRef.current.delete(id);
+        throw err;
       }
     },
     [engineConfig, resolveAndPrepareCategoryDir],
@@ -1277,18 +1512,42 @@ export default function App() {
     }
     const maxConcurrent = Math.max(1, Math.min(3, engineConfig.maxConcurrentDownloads || 3));
     const inFlightCount = activeIds.size + dispatchingIdsRef.current.size;
-    const slots = maxConcurrent - inFlightCount;
-    if (slots <= 0) return;
+    const slots = Math.max(0, maxConcurrent - inFlightCount);
 
-    const toStart = tasks
-      .filter((t) => t.status === "queued" && !dispatchingIdsRef.current.has(t.id))
-      .slice(0, slots);
+    const queuedReady = tasks.filter(
+      (t) => t.status === "queued" && !dispatchingIdsRef.current.has(t.id),
+    );
+    const toStart = slots > 0 ? queuedReady.slice(0, slots) : [];
 
-    for (const t of toStart) {
+    for (let idx = 0; idx < toStart.length; idx++) {
+      const t = toStart[idx];
       dispatchingIdsRef.current.add(t.id);
-      void handleResumeTask(t.id, t).catch(() => {
+      downloadClient.logEvent(
+        "info",
+        "queue",
+        `DISPATCH slot ${inFlightCount + idx + 1}/${maxConcurrent} -> "${t.fileName}"`,
+        t.id,
+      );
+      void handleResumeTask(t.id, t).catch((err) => {
         dispatchingIdsRef.current.delete(t.id);
+        downloadClient.logEvent(
+          "error",
+          "queue",
+          `DISPATCH failed "${t.fileName}": ${err instanceof Error ? err.message : String(err)}`,
+          t.id,
+        );
       });
+    }
+
+    // Lookahead pre-warmer: silently resolve the next 2 queued media tracks into Rust probe_cache
+    // while active slots download/convert so the next track starts with a 0ms cache HIT!
+    const lookaheadMediaUrls = queuedReady
+      .slice(toStart.length)
+      .filter((t) => t.id.startsWith("media_"))
+      .slice(0, 2)
+      .map((t) => t.url);
+    if (lookaheadMediaUrls.length > 0) {
+      void downloadClient.prewarmMediaUrls(lookaheadMediaUrls);
     }
   }, [tasks, engineConfig.maxConcurrentDownloads, handleResumeTask, isMainWindow, isTauri]);
 
@@ -1415,10 +1674,12 @@ export default function App() {
       const idSet = new Set(ids);
       for (const id of ids) {
         completedNotifiedIdsRef.current.delete(id);
+        failedNotifiedIdsRef.current.delete(id);
         const existing = tasksRef.current.find((t) => t.id === id);
         if (existing?.status === "downloading") {
           await handlePauseTask(id);
         }
+        await downloadClient.cleanupTaskTemp(id, null).catch(() => {});
       }
       setSpeedHistory((prev) => {
         const next = { ...prev };
@@ -1527,20 +1788,29 @@ export default function App() {
       }
 
       if (treatAsMedia && isTauri) {
-        const res = await downloadClient.indexMediaUrl(url, false);
-        window.localStorage.setItem(
-          STORAGE_KEYS.pendingMedia,
-          JSON.stringify(res),
-        );
-        await emit("media://result", res);
-        await downloadClient.openSubwindow({
-          label: "media-picker",
-          title: "Download Video / Playlist",
-          width: res.entries.length > 1 ? 680 : 540,
-          height: res.entries.length > 1 ? 540 : 450,
-          minWidth: 460,
-          minHeight: 380,
-        });
+        const normKey = url.trim();
+        if (indexingUrlSetRef.current.has(normKey)) {
+          return;
+        }
+        indexingUrlSetRef.current.add(normKey);
+        try {
+          const res = await downloadClient.indexMediaUrl(url, false);
+          window.localStorage.setItem(
+            STORAGE_KEYS.pendingMedia,
+            JSON.stringify(res),
+          );
+          await emit("media://result", res);
+          await downloadClient.openSubwindow({
+            label: "media-picker",
+            title: "Download Video / Playlist",
+            width: res.entries.length > 1 ? 640 : 540,
+            height: res.entries.length > 1 ? 610 : 480,
+            minWidth: 520,
+            minHeight: res.entries.length > 1 ? 540 : 400,
+          });
+        } finally {
+          indexingUrlSetRef.current.delete(normKey);
+        }
         return;
       }
 
@@ -1588,8 +1858,8 @@ export default function App() {
       const cleanName = cleanDownloadName(pending.fileName, 90);
       const ext = cleanName.split(".").pop()?.toLowerCase() ?? "";
       const isAudioExt = ["mp3", "m4a", "wav", "flac", "ogg", "opus", "aac"].includes(ext);
-      const isAudio =
-        pending.quality === "mp3" || pending.quality === "m4a" || isAudioExt;
+      const fmt = parseMediaFormatMeta(pending.quality);
+      const isAudio = fmt.isAudio || isAudioExt;
       const taskId = isMedia
         ? `media_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
         : `dl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -1663,6 +1933,7 @@ export default function App() {
             organizeByCategory: false,
             threads,
             referrer: pending.referrer,
+            skipExistingFiles: engineConfig.skipExistingFiles,
           });
         } else {
           savePath = await downloadClient.startDownload({
@@ -1673,6 +1944,8 @@ export default function App() {
             threads,
             organizeByCategory: false,
             skipExistingFiles: engineConfig.skipExistingFiles,
+            autoVerifyChecksum: engineConfig.autoVerifyChecksum,
+            autoExtractArchives: engineConfig.autoExtractArchives,
           });
         }
         if (prefetchMapRef.current[taskId]) {
@@ -1813,14 +2086,13 @@ export default function App() {
       if (payload.isMedia) {
         const nameExt = cleanName.split(".").pop()?.toLowerCase() ?? "";
         const isAudioExt = ["mp3", "m4a", "wav", "flac", "ogg", "opus", "aac"].includes(nameExt);
-        const isAudio =
-          payload.quality === "mp3" || payload.quality === "m4a" || isAudioExt;
-        const ext =
-          payload.quality === "mp3" || payload.quality === "m4a"
-            ? payload.quality
-            : isAudioExt
-              ? nameExt
-              : "mp4";
+        const fmt = parseMediaFormatMeta(payload.quality);
+        const isAudio = fmt.isAudio || isAudioExt;
+        const ext = fmt.isAudio
+          ? fmt.ext
+          : isAudioExt
+            ? nameExt
+            : fmt.ext;
         const stem = cleanDownloadName(cleanName.replace(/\.[^.]+$/, ""), 90);
         const resolvedQuality =
           payload.quality || (ext === "m4a" ? "m4a" : isAudio ? "mp3" : "best");
@@ -1836,7 +2108,7 @@ export default function App() {
           url: payload.url,
           fileName: `${stem}.${ext}`,
           category: targetCategory,
-          mimeType: isAudio ? "audio/mpeg" : "video/mp4",
+          mimeType: isAudio ? fmt.mimeType : fmt.mimeType,
           totalBytes: payload.sizeBytes ?? 0,
           downloadedBytes: 0,
           speedBps: 0,
@@ -1862,6 +2134,7 @@ export default function App() {
           organizeByCategory: false,
           threads,
           referrer: payload.referrer,
+          skipExistingFiles: engineConfig.skipExistingFiles,
         });
         setTasks((prev) =>
           prev.map((t) => (t.id === taskId ? { ...t, savePath } : t)),
@@ -2054,6 +2327,27 @@ export default function App() {
     );
 
     register(
+      listen<string>("clipboard://playlist-url", async (e) => {
+        const playlistUrl = (e.payload || "").trim();
+        if (!playlistUrl) return;
+        if (settingsRef.current.clipboardPlaylistMonitor === false) return;
+        if (clipboardIndexingRef.current) return;
+        clipboardIndexingRef.current = true;
+        try {
+          await mainActionHandlersRef.current.handleSmartUrlSubmit(playlistUrl);
+        } catch (err) {
+          downloadClient.logEvent(
+            "warn",
+            "clip",
+            `Clipboard playlist index failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        } finally {
+          clipboardIndexingRef.current = false;
+        }
+      }),
+    );
+
+    register(
       listen<ConfirmedDownloadPayload>("action://confirm-download", (e) => {
         void mainActionHandlersRef.current.handleConfirmedDownload(e.payload);
       }),
@@ -2150,14 +2444,19 @@ export default function App() {
           void downloadClient.openSubwindow({
             label: "add-url",
             title: "Add New Download",
-            width: 560,
-            height: 265,
+            width: 520,
+            height: 238,
             minWidth: 460,
-            minHeight: 230,
+            minHeight: 225,
+            resizable: false,
           });
         } else {
           setAddUrlOpen(true);
         }
+      } else if ((e.ctrlKey || e.metaKey) && e.key === "1") {
+        e.preventDefault();
+        setCategoryFilter("all");
+        navigateTo("all");
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
         setSidebarCollapsed((c) => {
@@ -2278,6 +2577,10 @@ export default function App() {
     () => tasks.filter((t) => t.status === "downloading"),
     [tasks],
   );
+  const queuedCount = useMemo(
+    () => tasks.filter((t) => t.status === "queued").length,
+    [tasks],
+  );
   const pausedOrQueuedCount = useMemo(
     () =>
       tasks.filter((t) => t.status === "paused" || t.status === "queued")
@@ -2287,6 +2590,25 @@ export default function App() {
   const completedCount = useMemo(
     () => tasks.filter((t) => t.status === "completed").length,
     [tasks],
+  );
+  const selectedTasksList = useMemo(() => {
+    if (selectedTaskIds.length === 0) return [];
+    const set = new Set(selectedTaskIds);
+    return tasks.filter((t) => set.has(t.id));
+  }, [tasks, selectedTaskIds]);
+  const canResumeSelected = useMemo(
+    () =>
+      selectedTasksList.some(
+        (t) => t.status !== "downloading" && t.status !== "completed",
+      ),
+    [selectedTasksList],
+  );
+  const canPauseSelected = useMemo(
+    () =>
+      selectedTasksList.some(
+        (t) => t.status === "downloading" || t.status === "queued",
+      ),
+    [selectedTasksList],
   );
 
   const countForNav = (id: MainNavView): number | null => {
@@ -2825,7 +3147,11 @@ export default function App() {
       <CommandRibbon
         activeNav={activeNav}
         selectedTask={selectedTask}
+        selectedCount={selectedTasksList.length}
+        canResumeSelected={canResumeSelected}
+        canPauseSelected={canPauseSelected}
         activeCount={activeTasks.length}
+        queuedCount={queuedCount}
         pausedOrQueuedCount={pausedOrQueuedCount}
         completedCount={completedCount}
         resolvedDark={resolvedDark}

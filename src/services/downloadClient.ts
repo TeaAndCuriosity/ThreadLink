@@ -54,6 +54,8 @@ export const downloadClient = {
     threads: number;
     organizeByCategory: boolean;
     skipExistingFiles: boolean;
+    autoVerifyChecksum?: boolean;
+    autoExtractArchives?: boolean;
   }): Promise<string> {
     if (!isTauriRuntime()) {
       return `${params.downloadDir}/${params.fileName}`;
@@ -370,6 +372,15 @@ export const downloadClient = {
     return invoke<void>("remove_icon_pack", { id });
   },
 
+  async prewarmMediaUrls(urls: string[]): Promise<void> {
+    if (!isTauriRuntime() || urls.length === 0) return;
+    try {
+      await invoke<void>("prewarm_media_urls", { urls });
+    } catch {
+      // Best-effort background lookahead
+    }
+  },
+
   async startMediaDownload(params: {
     taskId: string;
     url: string;
@@ -379,6 +390,7 @@ export const downloadClient = {
     organizeByCategory: boolean;
     threads?: number;
     referrer?: string;
+    skipExistingFiles?: boolean;
   }): Promise<string> {
     if (!isTauriRuntime()) return `${params.downloadDir}/${params.title}.mp4`;
     return invoke<string>("start_media_download", { req: params });
@@ -419,7 +431,7 @@ export const downloadClient = {
   async getRuntimeInfo(): Promise<AppRuntimeInfo> {
     if (!isTauriRuntime()) {
       return {
-        version: "0.1.0-beta.4",
+        version: "0.1.0-beta.5",
         releaseChannel: "Public Beta",
         isPortable: false,
         isStore: false,
@@ -438,11 +450,11 @@ export const downloadClient = {
   async checkForUpdates(includeBeta: boolean): Promise<UpdateCheckResult> {
     if (!isTauriRuntime()) {
       return {
-        currentVersion: "0.1.0-beta.4",
+        currentVersion: "0.1.0-beta.5",
         updateAvailable: false,
-        latestVersion: "0.1.0-beta.4",
-        releaseName: "Thread Link 0.1.0-beta.4",
-        tagName: "v0.1.0-beta.4",
+        latestVersion: "0.1.0-beta.5",
+        releaseName: "Thread Link 0.1.0-beta.5",
+        tagName: "v0.1.0-beta.5",
         isPrerelease: true,
         publishedAt: "",
         releaseNotes: "Desktop runtime required for GitHub Releases updates.",
@@ -477,5 +489,37 @@ export const downloadClient = {
   async exitApplication(): Promise<void> {
     if (!isTauriRuntime()) return;
     return invoke<void>("exit_application");
+  },
+
+  async getLogInfo(): Promise<{ logsDir: string; currentLogFile: string }> {
+    if (!isTauriRuntime()) {
+      return {
+        logsDir: "AppData/ThreadLink/logs",
+        currentLogFile: "AppData/ThreadLink/logs/threadlink.log",
+      };
+    }
+    return invoke<{ logsDir: string; currentLogFile: string }>("get_log_info");
+  },
+
+  async openLogsFolder(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    return invoke<void>("open_logs_folder");
+  },
+
+  logEvent(
+    level: "debug" | "info" | "ok" | "warn" | "error",
+    scope: string,
+    message: string,
+    taskId?: string,
+  ): void {
+    if (!isTauriRuntime()) return;
+    void invoke<void>("log_client_event", {
+      level,
+      scope,
+      message,
+      taskId: taskId ?? null,
+    }).catch(() => {
+      // Never throw from diagnostic logging
+    });
   },
 };

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Thread Link — Smart Download Manager",
   "short_name": "Thread Link",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Capture browser downloads, HTML5 video/audio streams, right-click links, and batch links into Thread Link.",
   "icons": {
     "32": "icons/icon32.png",

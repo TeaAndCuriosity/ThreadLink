@@ -59,10 +59,20 @@ function saveCategoryDir(catId: string, dir: string): void {
 
 function formatQualityBadge(quality?: string): string {
   if (!quality) return "";
-  if (quality === "best") return "Best HD";
-  if (quality === "mp3") return "MP3 Audio";
-  if (quality === "m4a") return "M4A Audio";
-  if (quality.endsWith("p")) return `${quality} MP4`;
+  const q = quality.toLowerCase();
+  if (q === "best") return "Best HD";
+  if (q === "mp3") return "MP3 Audio";
+  if (q === "mp3_320") return "MP3 320k";
+  if (q === "m4a") return "M4A Audio";
+  if (q === "flac") return "FLAC Lossless";
+  if (q === "wav") return "WAV Audio";
+  if (q === "opus") return "OPUS Audio";
+  if (q === "ogg") return "OGG Audio";
+  if (q.includes(":")) {
+    const [res, cont] = q.split(":");
+    return `${res === "best" ? "Best HD" : res} ${(cont || "mp4").toUpperCase()}`;
+  }
+  if (q.endsWith("p")) return `${q} MP4`;
   return quality.toUpperCase();
 }
 
@@ -88,7 +98,14 @@ export default function ConfirmDownloadView({
 
   const inferredCategory = useMemo(() => {
     if (pending.category) return pending.category;
-    if (pending.quality === "mp3" || pending.quality === "m4a") return "rhythm";
+    if (
+      pending.quality &&
+      ["mp3", "mp3_320", "m4a", "flac", "wav", "opus", "ogg"].includes(
+        pending.quality.toLowerCase(),
+      )
+    ) {
+      return "rhythm";
+    }
     const ext = getExtensionFromName(initialCleanName);
     const matched = categories.find((c) => c.extensions.includes(ext));
     if (matched) return matched.id;
@@ -225,6 +242,7 @@ export default function ConfirmDownloadView({
 
   return (
     <form
+      autoComplete="off"
       className="cfi-root"
       onSubmit={(e) => {
         e.preventDefault();
@@ -256,6 +274,8 @@ export default function ConfirmDownloadView({
             <input
               id="cfi-name"
               type="text"
+              autoComplete="off"
+              spellCheck={false}
               className="fluent-input"
               value={fileName}
               onChange={(e) => setFileName(e.target.value)}
@@ -370,6 +390,7 @@ export default function ConfirmDownloadView({
         <input
           id="cfi-desc"
           type="text"
+          autoComplete="off"
           className="fluent-input"
           placeholder="Add a note for this download..."
           value={description}

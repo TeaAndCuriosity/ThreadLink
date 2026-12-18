@@ -359,6 +359,7 @@ export default function PluginsView() {
                 </div>
 
                 <form
+                  autoComplete="off"
                   style={{ display: "flex", alignItems: "center", gap: 8 }}
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -368,6 +369,8 @@ export default function PluginsView() {
                   <div className="kv-input-wrap" style={{ flex: 1 }}>
                     <input
                       type="text"
+                      autoComplete="off"
+                      spellCheck={false}
                       className="kv-input-bare"
                       placeholder="https://github.com/user/threadlink-plugins  or  C:\Plugins\..."
                       value={sourceInput}
@@ -566,6 +569,7 @@ export default function PluginsView() {
             </div>
 
             <form
+              autoComplete="off"
               className="fluent-card settings-list-card"
               onSubmit={(e) => void handleInstallJson(e)}
             >

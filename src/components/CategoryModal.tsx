@@ -230,6 +230,7 @@ export default function CategoryModal({
         </div>
 
         <form
+          autoComplete="off"
           className="tl-idmdlg-body"
           style={{ display: "flex", flexDirection: "column", gap: 13 }}
           onSubmit={handleSubmit}
@@ -241,6 +242,8 @@ export default function CategoryModal({
             <input
               ref={inputRef}
               type="text"
+              autoComplete="off"
+              spellCheck={false}
               className="fluent-input"
               placeholder="e.g. Music, Disk Images, Code"
               value={label}
@@ -287,6 +290,8 @@ export default function CategoryModal({
             <div className="cat-loc-row">
               <input
                 type="text"
+                autoComplete="off"
+                spellCheck={false}
                 className="fluent-input cat-loc-input"
                 placeholder={defaultPathForCurrentLabel}
                 value={saveDir}

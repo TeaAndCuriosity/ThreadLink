@@ -108,6 +108,16 @@ const KEYBOARD_SHORTCUTS: {
     combos: [["Ctrl", "B"]],
   },
   {
+    action: "Open options",
+    desc: "Open the Thread Link Options window",
+    combos: [["Ctrl", ","]],
+  },
+  {
+    action: "Show all downloads",
+    desc: "Jump back to the All Downloads view",
+    combos: [["Ctrl", "1"]],
+  },
+  {
     action: "Dismiss dialog or menu",
     desc: "Close active context menus or popups",
     combos: [["Esc"]],
@@ -154,6 +164,7 @@ export default function SettingsView({
   const [packsDir, setPacksDir] = useState("");
   const [packError, setPackError] = useState<string | null>(null);
   const [runtimeInfo, setRuntimeInfo] = useState<AppRuntimeInfo | null>(null);
+  const [logInfo, setLogInfo] = useState<{ logsDir: string; currentLogFile: string } | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
 
@@ -177,7 +188,10 @@ export default function SettingsView({
     if (activeTab === "about" && !runtimeInfo) {
       void downloadClient.getRuntimeInfo().then(setRuntimeInfo).catch(() => {});
     }
-  }, [activeTab, runtimeInfo]);
+    if (activeTab === "about" && !logInfo) {
+      void downloadClient.getLogInfo().then(setLogInfo).catch(() => {});
+    }
+  }, [activeTab, runtimeInfo, logInfo]);
 
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
@@ -264,6 +278,42 @@ export default function SettingsView({
       <div className="settings-top-body">
         {activeTab === "engine" && (
           <div className="fluent-card settings-list-card">
+            <div className="settings-row">
+              <div className="settings-row-copy">
+                <span className="settings-row-title">Media Download Engine</span>
+                <span className="settings-row-desc">
+                  ThreadLink Native resolves YouTube videos &amp; playlists in ~350ms
+                  in pure Rust with zero Python startup lag (auto-falls back to yt-dlp
+                  for other sites).
+                </span>
+              </div>
+              <div className="settings-row-control">
+                <CustomSelect
+                  className="settings-row-select"
+                  ariaLabel="Media download engine"
+                  value={engineConfig.mediaEngineMode || "native"}
+                  options={[
+                    {
+                      value: "native",
+                      label: "ThreadLink Native",
+                      hint: "Recommended · Fast",
+                    },
+                    {
+                      value: "ytdlp",
+                      label: "yt-dlp Engine",
+                      hint: "Compatibility",
+                    },
+                  ]}
+                  onChange={(v) =>
+                    onUpdateEngineConfig({
+                      ...engineConfig,
+                      mediaEngineMode: v === "ytdlp" ? "ytdlp" : "native",
+                    })
+                  }
+                />
+              </div>
+            </div>
+
             <div className="settings-row">
               <div className="settings-row-copy">
                 <span className="settings-row-title">
@@ -414,22 +464,30 @@ export default function SettingsView({
               <div className="settings-row-copy">
                 <span className="settings-row-title">Local Bridge Port</span>
                 <span className="settings-row-desc">
-                  Port used by the Chrome Extension and Android companion app to
-                  send links to {APP_CONFIG.brandName}.
+                  Port used by the Chrome/Firefox Extension to send links to{" "}
+                  {APP_CONFIG.brandName}. Default is 47321 (restart required after changing).
                 </span>
               </div>
               <div className="settings-row-control">
                 <input
                   type="number"
+                  min={1024}
+                  max={65535}
+                  autoComplete="off"
                   className="fluent-input"
                   style={{ width: 110 }}
                   value={engineConfig.bridgePort}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const parsed = Number(e.target.value);
+                    const safe =
+                      Number.isFinite(parsed) && parsed >= 1024 && parsed <= 65535
+                        ? Math.round(parsed)
+                        : 47321;
                     onUpdateEngineConfig({
                       ...engineConfig,
-                      bridgePort: Number(e.target.value) || 47321,
-                    })
-                  }
+                      bridgePort: safe,
+                    });
+                  }}
                 />
               </div>
             </div>
@@ -448,6 +506,8 @@ export default function SettingsView({
               <div className="settings-row-control settings-path-control">
                 <input
                   type="text"
+                  autoComplete="off"
+                  spellCheck={false}
                   className="fluent-input"
                   value={engineConfig.downloadDir}
                   onChange={(e) =>
@@ -472,8 +532,8 @@ export default function SettingsView({
               <div className="settings-row-copy">
                 <span className="settings-row-title">Auto-Categorize Subfolders</span>
                 <span className="settings-row-desc">
-                  Sort finished files into Programs, Compressed, Documents, Media,
-                  and Other subfolders automatically.
+                  Sort finished files into Programs, Archive, Documents, Videos,
+                  Pictures, Rhythm, and Other subfolders automatically.
                 </span>
               </div>
               <div className="settings-row-control">
@@ -663,6 +723,8 @@ export default function SettingsView({
                 {isCustomFont && (
                   <input
                     type="text"
+                    autoComplete="off"
+                    spellCheck={false}
                     className="fluent-input"
                     style={{ width: 210 }}
                     placeholder="Enter Windows font name..."
@@ -803,6 +865,35 @@ export default function SettingsView({
                         // Ignore
                       }
                     }}
+                  />
+                  <span className="fluent-switch-track" />
+                </label>
+              </div>
+            </div>
+            <div className="settings-row">
+              <div className="settings-row-copy">
+                <span className="settings-row-title">
+                  Auto-Detect Copied Playlist Links
+                </span>
+                <span className="settings-row-desc">
+                  Automatically open the Download Video / Playlist picker when
+                  you copy a YouTube, SoundCloud, or media playlist link.
+                </span>
+              </div>
+              <div className="settings-row-control">
+                <label className="fluent-switch">
+                  <span className="fluent-switch-state">
+                    {settings.clipboardPlaylistMonitor !== false ? "On" : "Off"}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={settings.clipboardPlaylistMonitor !== false}
+                    onChange={(e) =>
+                      void onUpdateSettings({
+                        ...settings,
+                        clipboardPlaylistMonitor: e.target.checked,
+                      })
+                    }
                   />
                   <span className="fluent-switch-track" />
                 </label>
@@ -1009,6 +1100,24 @@ export default function SettingsView({
                   </div>
                 </div>
               )}
+              <div className="settings-row">
+                <div className="settings-row-copy">
+                  <span className="settings-row-title">Diagnostic Logs</span>
+                  <span className="settings-row-desc" style={{ wordBreak: "break-all" }}>
+                    {logInfo?.currentLogFile || "Saves daily download, playlist, and stall logs automatically."}
+                  </span>
+                </div>
+                <div className="settings-row-control">
+                  <button
+                    type="button"
+                    className="shell-pill-secondary kv-rect-btn"
+                    onClick={() => void downloadClient.openLogsFolder()}
+                  >
+                    <FolderRegular />
+                    <span>Open Logs Folder</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         )}

@@ -1889,6 +1889,7 @@ export default function DownloadsView({
           onMouseDown={() => setRenameTarget(null)}
         >
           <form
+            autoComplete="off"
             className="tl-modal fluent-card"
             style={{ width: 420, maxWidth: "92vw" }}
             onMouseDown={(e) => e.stopPropagation()}
@@ -1908,6 +1909,8 @@ export default function DownloadsView({
               <input
                 id="tl-rename-input"
                 type="text"
+                autoComplete="off"
+                spellCheck={false}
                 className="fluent-input"
                 autoFocus
                 value={renameTarget.value}
@@ -1939,6 +1942,7 @@ export default function DownloadsView({
           onMouseDown={() => setRefreshUrlTarget(null)}
         >
           <form
+            autoComplete="off"
             className="tl-modal fluent-card"
             style={{ width: 460, maxWidth: "92vw" }}
             onMouseDown={(e) => e.stopPropagation()}
@@ -1958,6 +1962,8 @@ export default function DownloadsView({
               <input
                 id="tl-refresh-url"
                 type="url"
+                autoComplete="off"
+                spellCheck={false}
                 className="fluent-input"
                 autoFocus
                 required

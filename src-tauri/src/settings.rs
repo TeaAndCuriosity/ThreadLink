@@ -69,6 +69,8 @@ pub struct AppSettings {
     pub auto_check_updates: bool,
     #[serde(default = "default_true")]
     pub beta_updates: bool,
+    #[serde(default = "default_true")]
+    pub clipboard_playlist_monitor: bool,
 }
 
 impl Default for AppSettings {
@@ -83,8 +85,13 @@ impl Default for AppSettings {
             icon_pack: default_icon_pack(),
             auto_check_updates: true,
             beta_updates: true,
+            clipboard_playlist_monitor: true,
         }
     }
+}
+
+fn default_media_engine_mode() -> String {
+    "native".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,6 +108,8 @@ pub struct StoredEngineConfig {
     pub compact_mode: bool,
     pub show_animations: bool,
     pub bridge_port: u16,
+    #[serde(default = "default_media_engine_mode")]
+    pub media_engine_mode: String,
 }
 
 pub fn load_settings(app: &AppHandle) -> AppSettings {

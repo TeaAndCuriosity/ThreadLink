@@ -1,27 +1,68 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
     Arc,
 };
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 
 use crate::downloader::{strip_emojis_and_clean, DownloadProgressPayload};
+use crate::logger;
+use crate::native_media::{
+    extract_youtube_playlist_id, extract_youtube_video_id, NativeYouTubeEngine,
+};
+use crate::transfer_utils::BandwidthLimiter;
+
+const M_SEG_WAITING_HTTP: u8 = 0;
+const M_SEG_STREAMING: u8 = 1;
+const M_SEG_DONE: u8 = 2;
+const M_SEG_FAILED: u8 = 3;
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
+#[cfg(target_os = "windows")]
+const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x00004000;
+#[cfg(target_os = "windows")]
+const IDLE_PRIORITY_CLASS: u32 = 0x00000040;
+#[cfg(target_os = "windows")]
+const BG_SUBPROCESS_FLAGS: u32 = CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS;
+#[cfg(target_os = "windows")]
+const FFMPEG_LOW_CPU_FLAGS: u32 = CREATE_NO_WINDOW | IDLE_PRIORITY_CLASS;
+
+fn is_permanent_unavailable_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("video unavailable")
+        || lower.contains("this video is not available")
+        || lower.contains("private video")
+        || lower.contains("has been removed")
+        || lower.contains("members-only")
+        || lower.contains("sign in to confirm your age")
+        || lower.contains("account associated with this video has been terminated")
+        || lower.contains("copyright claim")
+}
+
+enum DirectResolveOutcome {
+    Streams(Vec<ResolvedStream>),
+    Fallback,
+    PermanentError(String),
+}
 
 pub struct MediaEngineState {
     pub active_pids: Arc<Mutex<HashMap<String, u32>>>,
     pub cancel_flags: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     pub probe_cache: Arc<Mutex<HashMap<String, (Instant, Value)>>>,
+    pub prewarming: Arc<Mutex<HashSet<String>>>,
+    pub prewarm_sem: Arc<Semaphore>,
+    pub ffmpeg_sem: Arc<Semaphore>,
+    pub native_yt: Arc<NativeYouTubeEngine>,
+    pub use_native_engine: Arc<AtomicBool>,
 }
 
 impl MediaEngineState {
@@ -30,6 +71,90 @@ impl MediaEngineState {
             active_pids: Arc::new(Mutex::new(HashMap::new())),
             cancel_flags: Arc::new(Mutex::new(HashMap::new())),
             probe_cache: Arc::new(Mutex::new(HashMap::new())),
+            prewarming: Arc::new(Mutex::new(HashSet::new())),
+            prewarm_sem: Arc::new(Semaphore::new(2)),
+            // Serialize FFmpeg encode/mux jobs to 1 at a time so multi-track playlists never spike CPU
+            ffmpeg_sem: Arc::new(Semaphore::new(1)),
+            native_yt: Arc::new(NativeYouTubeEngine::new()),
+            use_native_engine: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    pub fn set_native_engine(&self, enabled: bool) {
+        let prev = self.use_native_engine.swap(enabled, Ordering::Relaxed);
+        if prev != enabled {
+            logger::info(
+                "engine",
+                None,
+                format!(
+                    "Media engine switched to {}",
+                    if enabled {
+                        "ThreadLink Native (Recommended · Pure Rust)"
+                    } else {
+                        "yt-dlp Compatibility Engine"
+                    }
+                ),
+            );
+        }
+    }
+
+    pub fn is_native_enabled(&self) -> bool {
+        self.use_native_engine.load(Ordering::Relaxed)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MediaFormatSpec {
+    Audio {
+        ext: &'static str,
+        bitrate_kbps: Option<u32>,
+    },
+    Video {
+        max_height: Option<u32>,
+        container: &'static str,
+    },
+}
+
+impl MediaFormatSpec {
+    pub fn parse(quality: &str) -> Self {
+        let q = quality.trim().to_ascii_lowercase();
+        match q.as_str() {
+            "mp3" => Self::Audio { ext: "mp3", bitrate_kbps: None },
+            "mp3_320" | "mp3-320" => Self::Audio { ext: "mp3", bitrate_kbps: Some(320) },
+            "mp3_192" | "mp3-192" => Self::Audio { ext: "mp3", bitrate_kbps: Some(192) },
+            "m4a" | "aac" => Self::Audio { ext: "m4a", bitrate_kbps: None },
+            "opus" => Self::Audio { ext: "opus", bitrate_kbps: None },
+            "flac" => Self::Audio { ext: "flac", bitrate_kbps: None },
+            "wav" => Self::Audio { ext: "wav", bitrate_kbps: None },
+            "ogg" | "vorbis" => Self::Audio { ext: "ogg", bitrate_kbps: None },
+            _ => {
+                let (res_part, cont_part) = match q.split_once(':') {
+                    Some((r, c)) => (r.trim(), c.trim()),
+                    None => (q.as_str(), "mp4"),
+                };
+                let container = match cont_part {
+                    "mkv" => "mkv",
+                    "webm" => "webm",
+                    _ => "mp4",
+                };
+                let max_height = if res_part.is_empty() || res_part == "best" {
+                    None
+                } else {
+                    res_part.trim_end_matches('p').parse::<u32>().ok().filter(|&h| h >= 144)
+                };
+                Self::Video { max_height, container }
+            }
+        }
+    }
+
+    pub fn is_audio(&self) -> bool {
+        matches!(self, Self::Audio { .. })
+    }
+
+    pub fn output_ext(&self) -> &'static str {
+        match self {
+            Self::Audio { ext, .. } => ext,
+            Self::Video { container, .. } => container,
         }
     }
 }
@@ -128,7 +253,8 @@ fn origin_from_referrer(referrer: &str) -> Option<String> {
 }
 
 fn clean_ytdlp_error(raw: &str) -> String {
-    let mut cleaned = raw
+    let raw_trimmed = raw.trim();
+    let mut cleaned = raw_trimmed
         .replace("; please report this issue on https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using yt-dlp -U", "")
         .replace("please report this issue on https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using yt-dlp -U", "")
         .replace("Please report this issue on https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using yt-dlp -U", "")
@@ -138,7 +264,7 @@ fn clean_ytdlp_error(raw: &str) -> String {
     if cleaned.is_empty() {
         cleaned = "Media download failed".to_string();
     }
-    if cleaned != raw {
+    if cleaned != raw_trimmed {
         cleaned.push_str(" — Need help? Open an issue at github.com/TeaAndCuriosity/ThreadLink/issues");
     }
     cleaned
@@ -188,7 +314,7 @@ async fn run_ytdlp_dump_json_once(
         args.push("--no-playlist".to_string());
     } else {
         args.push("--playlist-end".to_string());
-        args.push("50".to_string());
+        args.push("200".to_string());
     }
     args.push(url.to_string());
 
@@ -231,11 +357,41 @@ async fn run_ytdlp_dump_json(
     resolve_single: bool,
     timeout_secs: u64,
 ) -> Result<Value, String> {
+    let t0 = Instant::now();
+    logger::debug(
+        "media",
+        None,
+        format!(
+            "WAITING yt-dlp --dump-single-json (single={resolve_single}, timeout={timeout_secs}s) url={}",
+            logger::short_url(url)
+        ),
+    );
     let first = run_ytdlp_dump_json_once(ytdlp, url, resolve_single, true, false, timeout_secs).await;
     match first {
-        Ok(val) => Ok(val),
+        Ok(val) => {
+            logger::debug(
+                "media",
+                None,
+                format!("yt-dlp --dump-single-json OK [+{}]", logger::fmt_elapsed(t0.elapsed())),
+            );
+            Ok(val)
+        }
         Err(first_err) => {
+            logger::warn(
+                "media",
+                None,
+                format!(
+                    "yt-dlp --dump-single-json attempt 1 failed: {first_err} [+{}]",
+                    logger::fmt_elapsed(t0.elapsed())
+                ),
+            );
             if is_tls_or_network_reset(&first_err) {
+                logger::info(
+                    "media",
+                    None,
+                    "RETRYING yt-dlp --dump-single-json with --impersonate chrome (no --force-ipv4)...",
+                );
+                let t1 = Instant::now();
                 if let Ok(val) = run_ytdlp_dump_json_once(
                     ytdlp,
                     url,
@@ -246,6 +402,14 @@ async fn run_ytdlp_dump_json(
                 )
                 .await
                 {
+                    logger::ok(
+                        "media",
+                        None,
+                        format!(
+                            "yt-dlp --dump-single-json retry OK [+{}]",
+                            logger::fmt_elapsed(t1.elapsed())
+                        ),
+                    );
                     return Ok(val);
                 }
                 if first_err.to_ascii_lowercase().contains("curl: (35)")
@@ -303,6 +467,8 @@ pub struct StartMediaDownloadRequest {
     pub organize_by_category: bool,
     pub threads: Option<u8>,
     pub referrer: Option<String>,
+    #[serde(default)]
+    pub skip_existing_files: bool,
 }
 
 fn tools_dir(app: &AppHandle) -> PathBuf {
@@ -730,9 +896,100 @@ pub async fn index_media_url(
         || url.contains("/streams")
         || url.contains("/shorts");
 
+    let index_t0 = Instant::now();
     let resolve_single = single_only.unwrap_or(!is_collection_url);
+    let use_native = state.is_native_enabled();
+    logger::info(
+        "index",
+        None,
+        format!(
+            "INDEX start mode={} engine={} url={}",
+            if resolve_single { "single" } else { "playlist" },
+            if use_native { "native" } else { "yt-dlp" },
+            logger::short_url(&url)
+        ),
+    );
+
+    // Pure-Rust ThreadLink Native YouTube playlist & video indexing (~350-500ms, zero yt-dlp spawn!)
+    if use_native {
+        if !resolve_single {
+            if let Some(pl_id) = extract_youtube_playlist_id(&url) {
+                match state.native_yt.index_playlist(&pl_id, &url).await {
+                    Ok(pl_res) => return Ok(pl_res),
+                    Err(err) => {
+                        logger::warn(
+                            "native",
+                            None,
+                            format!("Native playlist index fallback to yt-dlp: {err}"),
+                        );
+                    }
+                }
+            }
+        } else if let Some(vid_id) = extract_youtube_video_id(&url) {
+            if let Ok(val) = state.native_yt.resolve_video_json(&vid_id).await {
+                put_cached_probe(&state.probe_cache, &url, val.clone()).await;
+                let main_title = strip_emojis_and_clean(
+                    val.get("title").and_then(|v| v.as_str()).unwrap_or("YouTube Video"),
+                    90,
+                );
+                let uploader = strip_emojis_and_clean(
+                    val.get("uploader").and_then(|v| v.as_str()).unwrap_or(""),
+                    60,
+                );
+                let duration_secs = val.get("duration").and_then(|v| v.as_f64()).unwrap_or(0.0) as u64;
+                let thumbnail = extract_thumbnail(&val);
+                let mut heights: Vec<u32> = Vec::new();
+                if let Some(formats) = val.get("formats").and_then(|v| v.as_array()) {
+                    for f in formats {
+                        let vcodec = f.get("vcodec").and_then(|v| v.as_str()).unwrap_or("none");
+                        if vcodec == "none" {
+                            continue;
+                        }
+                        if let Some(h) = f.get("height").and_then(|v| v.as_u64()) {
+                            if h >= 144 {
+                                let norm = normalize_height(h as u32);
+                                if !heights.contains(&norm) {
+                                    heights.push(norm);
+                                }
+                            }
+                        }
+                    }
+                    heights.sort_by(|a, b| b.cmp(a));
+                }
+                if heights.is_empty() {
+                    heights = vec![1080, 720, 480, 360];
+                }
+                return Ok(MediaIndexResult {
+                    kind: "video".to_string(),
+                    title: main_title.clone(),
+                    uploader,
+                    source_url: url.clone(),
+                    available_heights: heights,
+                    entries: vec![MediaEntry {
+                        id: vid_id,
+                        index: 1,
+                        title: main_title,
+                        url,
+                        duration_secs,
+                        thumbnail,
+                    }],
+                });
+            }
+        }
+    }
+
     if resolve_single {
         if let Some(fast) = try_fast_resolve_single(&url).await {
+            logger::ok(
+                "index",
+                None,
+                format!(
+                    "INDEX fast-resolved title=\"{}\" heights={:?} [+{}]",
+                    fast.title,
+                    fast.available_heights,
+                    logger::fmt_elapsed(index_t0.elapsed())
+                ),
+            );
             return Ok(fast);
         }
     }
@@ -744,11 +1001,15 @@ pub async fn index_media_url(
 
     let root = if resolve_single {
         if let Some(cached) = get_cached_probe(&state.probe_cache, &url).await {
+            logger::debug("index", None, "INDEX probe cache HIT");
             cached
         } else {
             let fetched = run_ytdlp_dump_json(&ytdlp, &url, true, 22)
                 .await
-                .map_err(|e| format!("Could not index URL: {e}"))?;
+                .map_err(|e| {
+                    logger::error("index", None, format!("INDEX failed: {e}"));
+                    format!("Could not index URL: {e}")
+                })?;
             if fetched.get("entries").is_none() {
                 put_cached_probe(&state.probe_cache, &url, fetched.clone()).await;
             }
@@ -757,7 +1018,10 @@ pub async fn index_media_url(
     } else {
         run_ytdlp_dump_json(&ytdlp, &url, false, 22)
             .await
-            .map_err(|e| format!("Could not index URL: {e}"))?
+            .map_err(|e| {
+                logger::error("index", None, format!("PLAYLIST index failed: {e}"));
+                format!("Could not index URL: {e}")
+            })?
     };
 
     let main_title = strip_emojis_and_clean(
@@ -825,6 +1089,17 @@ pub async fn index_media_url(
             });
         }
         available_heights = vec![2160, 1440, 1080, 720, 480, 360];
+        let skipped = arr.len().saturating_sub(entries.len());
+        logger::ok(
+            "index",
+            None,
+            format!(
+                "PLAYLIST indexed \"{main_title}\": {} playable entries ({} skipped deleted/private/empty) [+{}]",
+                entries.len(),
+                skipped,
+                logger::fmt_elapsed(index_t0.elapsed())
+            ),
+        );
         Ok(MediaIndexResult {
             kind: "playlist".to_string(),
             title: main_title,
@@ -875,6 +1150,15 @@ pub async fn index_media_url(
             thumbnail,
         });
 
+        logger::ok(
+            "index",
+            None,
+            format!(
+                "VIDEO indexed \"{main_title}\" heights={:?} [+{}]",
+                available_heights,
+                logger::fmt_elapsed(index_t0.elapsed())
+            ),
+        );
         Ok(MediaIndexResult {
             kind: "video".to_string(),
             title: main_title,
@@ -920,21 +1204,38 @@ struct ResolvedStream {
 }
 
 fn format_selector_for_quality(quality: &str, has_ffmpeg: bool) -> String {
-    match quality {
-        "mp3" | "m4a" => "bestaudio[ext=m4a]/bestaudio/best".to_string(),
-        "best" => {
+    match MediaFormatSpec::parse(quality) {
+        MediaFormatSpec::Audio { ext: "opus", .. } => {
+            "bestaudio[ext=webm]/bestaudio[acodec*=opus]/bestaudio/best".to_string()
+        }
+        MediaFormatSpec::Audio { ext: "ogg", .. } => {
+            "bestaudio[ext=ogg]/bestaudio[ext=webm]/bestaudio/best".to_string()
+        }
+        MediaFormatSpec::Audio { .. } => "bestaudio[ext=m4a]/bestaudio/best".to_string(),
+        MediaFormatSpec::Video { max_height: None, container } => {
             if has_ffmpeg {
-                "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best".to_string()
+                match container {
+                    "webm" => "bestvideo[ext=webm]+bestaudio[ext=webm]/bestvideo+bestaudio/best".to_string(),
+                    "mkv" => "bestvideo+bestaudio/best".to_string(),
+                    _ => "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best".to_string(),
+                }
             } else {
                 "best".to_string()
             }
         }
-        max_h => {
-            let h = max_h.trim_end_matches('p');
+        MediaFormatSpec::Video { max_height: Some(h), container } => {
             if has_ffmpeg {
-                format!(
-                    "bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<={h}]+bestaudio/best[height<={h}]/bestvideo+bestaudio/best"
-                )
+                match container {
+                    "webm" => format!(
+                        "bestvideo[height<={h}][ext=webm]+bestaudio[ext=webm]/bestvideo[height<={h}]+bestaudio/best[height<={h}]/bestvideo+bestaudio/best"
+                    ),
+                    "mkv" => format!(
+                        "bestvideo[height<={h}]+bestaudio/best[height<={h}]/bestvideo+bestaudio/best"
+                    ),
+                    _ => format!(
+                        "bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<={h}]+bestaudio/best[height<={h}]/bestvideo+bestaudio/best"
+                    ),
+                }
             } else {
                 format!("best[height<={h}]/best")
             }
@@ -1009,21 +1310,41 @@ fn pick_direct_streams_from_cached_root(
     quality: &str,
     has_ffmpeg: bool,
 ) -> Option<Vec<ResolvedStream>> {
+    let spec = MediaFormatSpec::parse(quality);
     let root_headers = extract_root_headers(root);
 
-    if let Some(req_fmts) = root.get("requested_formats").and_then(|v| v.as_array()) {
-        let mut streams = Vec::new();
-        for f in req_fmts {
-            if let Some(s) = extract_stream_from_json(f, &root_headers) {
-                streams.push(s);
+    // Only reuse requested_formats from a cached generic probe when asking for default best MP4.
+    if spec == (MediaFormatSpec::Video { max_height: None, container: "mp4" }) {
+        if let Some(req_fmts) = root.get("requested_formats").and_then(|v| v.as_array()) {
+            let mut streams = Vec::new();
+            for f in req_fmts {
+                if let Some(s) = extract_stream_from_json(f, &root_headers) {
+                    streams.push(s);
+                }
             }
-        }
-        if !streams.is_empty() && streams.len() <= 2 && streams.iter().all(is_direct_range_protocol) {
-            return Some(streams);
+            if !streams.is_empty() && streams.len() <= 2 && streams.iter().all(is_direct_range_protocol) {
+                return Some(streams);
+            }
         }
     }
 
     let arr = root.get("formats").and_then(|v| v.as_array())?;
+    let is_native_yt = root.get("_tl_native").and_then(|v| v.as_bool()).unwrap_or(false);
+    // On native YouTube (VISIONOS), Opus/WebM (itag 251) is 100% 403-free and higher quality (~140-160k)
+    // for all transcoded audio formats (mp3/flac/wav/ogg/opus), while M4A keeps native m4a (itag 140) for 0ms copy!
+    let prefer_opus = matches!(
+        spec,
+        MediaFormatSpec::Audio { ext: "opus" | "ogg", .. }
+            | MediaFormatSpec::Video { container: "webm", .. }
+    ) || (is_native_yt
+        && matches!(
+            spec,
+            MediaFormatSpec::Audio {
+                ext: "mp3" | "flac" | "wav",
+                ..
+            }
+        ));
+    let prefer_webm = matches!(spec, MediaFormatSpec::Video { container: "webm", .. });
     let mut best_audio: Option<(f64, ResolvedStream)> = None;
     let mut direct_videos: Vec<(u32, bool, bool, f64, ResolvedStream)> = Vec::new();
 
@@ -1039,7 +1360,17 @@ fn pick_direct_streams_from_cached_root(
         let tbr = f.get("tbr").and_then(|v| v.as_f64()).unwrap_or(0.0);
 
         if vcodec == "none" && acodec != "none" {
-            let bonus = if stream.ext == "m4a" { 1000.0 } else { 0.0 };
+            let bonus = if prefer_opus {
+                if stream.ext == "opus" || stream.ext == "webm" || acodec.contains("opus") {
+                    1000.0
+                } else {
+                    0.0
+                }
+            } else if stream.ext == "m4a" {
+                1000.0
+            } else {
+                0.0
+            };
             let score = tbr + bonus;
             if best_audio.as_ref().map(|(bs, _)| score > *bs).unwrap_or(true) {
                 best_audio = Some((score, stream));
@@ -1050,29 +1381,33 @@ fn pick_direct_streams_from_cached_root(
         if vcodec != "none" {
             let h = f.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
             let has_audio = acodec != "none";
-            let is_mp4 = stream.ext == "mp4";
-            direct_videos.push((h, has_audio, is_mp4, tbr, stream));
+            let matches_pref_ext = if prefer_webm {
+                stream.ext == "webm"
+            } else {
+                stream.ext == "mp4"
+            };
+            direct_videos.push((h, has_audio, matches_pref_ext, tbr, stream));
         }
     }
 
-    if quality == "mp3" || quality == "m4a" {
+    if spec.is_audio() {
         if let Some((_, a)) = best_audio {
             return Some(vec![a]);
         }
         return None;
     }
 
-    let max_h = if quality == "best" {
-        u32::MAX
-    } else {
-        quality.trim_end_matches('p').parse::<u32>().unwrap_or(u32::MAX)
+    let max_h = match spec {
+        MediaFormatSpec::Video { max_height: Some(h), .. } => h,
+        _ => u32::MAX,
     };
 
     // Only pick direct HTTP streams when ffmpeg can mux video+audio OR stream already contains audio
     direct_videos.retain(|(_, has_audio, _, _, _)| has_ffmpeg || *has_audio);
+    let cap_h = max_h.saturating_add(40);
     let mut candidates: Vec<_> = direct_videos
         .iter()
-        .filter(|(h, _, _, _, _)| *h == 0 || *h <= max_h + 40)
+        .filter(|(h, _, _, _, _)| *h == 0 || *h <= cap_h)
         .collect();
     if candidates.is_empty() {
         candidates = direct_videos.iter().collect();
@@ -1095,18 +1430,27 @@ fn pick_direct_streams_from_cached_root(
 }
 
 async fn resolve_direct_streams(
-    ytdlp: &str,
+    task_id: &str,
+    ytdlp: Option<&str>,
+    native_yt: &NativeYouTubeEngine,
+    use_native: bool,
     url: &str,
     quality: &str,
     has_ffmpeg: bool,
     probe_cache: &Arc<Mutex<HashMap<String, (Instant, Value)>>>,
     referrer: Option<&str>,
-) -> Option<Vec<ResolvedStream>> {
+) -> DirectResolveOutcome {
+    let t0 = Instant::now();
     let lower_url = url.to_ascii_lowercase();
     let base_url = lower_url.split('?').next().unwrap_or("");
     if base_url.ends_with(".m3u8") || lower_url.contains(".m3u8?") {
         // HLS playlists cannot use direct byte-range splitting; skip 20s dump-json and start HLS engine immediately
-        return None;
+        logger::info(
+            "media",
+            Some(task_id),
+            "resolve_direct_streams: HLS .m3u8 detected -> skipping direct range split, using yt-dlp HLS engine",
+        );
+        return DirectResolveOutcome::Fallback;
     }
     let is_direct_audio = ["mp3", "m4a", "wav", "flac", "ogg", "opus", "aac"]
         .iter()
@@ -1136,7 +1480,12 @@ async fn resolve_direct_streams(
     };
 
     if can_handle_direct {
-        return Some(vec![ResolvedStream {
+        logger::info(
+            "media",
+            Some(task_id),
+            format!("resolve_direct_streams: direct .{direct_ext} URL bypass (0ms)"),
+        );
+        return DirectResolveOutcome::Streams(vec![ResolvedStream {
             url: url.to_string(),
             ext: direct_ext.to_string(),
             filesize: 0,
@@ -1156,6 +1505,12 @@ async fn resolve_direct_streams(
     .iter()
     .any(|d| lower_url.contains(d));
     if !is_known_webpage_extractor && !base_url.ends_with(".mpd") {
+        let ct_t0 = Instant::now();
+        logger::debug(
+            "media",
+            Some(task_id),
+            "WAITING extensionless Content-Type probe (timeout 5s)...",
+        );
         if let Ok(probe_client) = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(5))
             .build()
@@ -1191,7 +1546,15 @@ async fn resolve_direct_streams(
                             _ => "mp4",
                         };
                         if has_ffmpeg || (quality != "mp3" && quality != "m4a") || quality == mapped_ext {
-                            return Some(vec![ResolvedStream {
+                            logger::info(
+                                "media",
+                                Some(task_id),
+                                format!(
+                                    "resolve_direct_streams: direct Content-Type={ct} (.{mapped_ext}) [+{}]",
+                                    logger::fmt_elapsed(ct_t0.elapsed())
+                                ),
+                            );
+                            return DirectResolveOutcome::Streams(vec![ResolvedStream {
                                 url: url.to_string(),
                                 ext: mapped_ext.to_string(),
                                 filesize: 0,
@@ -1207,9 +1570,63 @@ async fn resolve_direct_streams(
 
     if let Some(cached_root) = get_cached_probe(probe_cache, url).await {
         if let Some(cached_streams) = pick_direct_streams_from_cached_root(&cached_root, quality, has_ffmpeg) {
-            return Some(cached_streams);
+            logger::info(
+                "media",
+                Some(task_id),
+                format!(
+                    "resolve_direct_streams: probe cache HIT ({} stream(s)) [+{}]",
+                    cached_streams.len(),
+                    logger::fmt_elapsed(t0.elapsed())
+                ),
+            );
+            return DirectResolveOutcome::Streams(cached_streams);
         }
     }
+
+    // Pure-Rust ThreadLink Native YouTube resolver (~300ms, zero Python spawn, zero 403!)
+    if use_native {
+        if let Some(vid_id) = extract_youtube_video_id(url) {
+            match native_yt.resolve_video_json(&vid_id).await {
+                Ok(root) => {
+                    put_cached_probe(probe_cache, url, root.clone()).await;
+                    if let Some(streams) =
+                        pick_direct_streams_from_cached_root(&root, quality, has_ffmpeg)
+                    {
+                        let exts: Vec<&str> = streams.iter().map(|s| s.ext.as_str()).collect();
+                        logger::ok(
+                            "native",
+                            Some(task_id),
+                            format!(
+                                "Native YouTube resolved {} direct stream(s) {exts:?} [+{}]",
+                                streams.len(),
+                                logger::fmt_elapsed(t0.elapsed())
+                            ),
+                        );
+                        return DirectResolveOutcome::Streams(streams);
+                    }
+                }
+                Err(err) => {
+                    if err.contains("UNPLAYABLE") || err.contains("ERROR:") || is_permanent_unavailable_error(&err) {
+                        logger::warn(
+                            "native",
+                            Some(task_id),
+                            format!("Native YouTube playability notice ({err}) -> checking fallback"),
+                        );
+                    } else {
+                        logger::warn(
+                            "native",
+                            Some(task_id),
+                            format!("Native YouTube resolve failed ({err}) -> falling back to yt-dlp"),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    let Some(ytdlp) = ytdlp else {
+        return DirectResolveOutcome::Fallback;
+    };
 
     let selector = format_selector_for_quality(quality, has_ffmpeg);
     let is_yt = lower_url.contains("youtube.com") || lower_url.contains("youtu.be");
@@ -1235,31 +1652,84 @@ async fn resolve_direct_streams(
         }
     }
     cmd_args.push("-f".to_string());
-    cmd_args.push(selector);
+    cmd_args.push(selector.clone());
     cmd_args.push(url.to_string());
 
+    logger::info(
+        "media",
+        Some(task_id),
+        format!(
+            "WAITING yt-dlp stream resolver (-f \"{selector}\", timeout 20s)..."
+        ),
+    );
     let mut cmd = Command::new(ytdlp);
     cmd.args(&cmd_args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .env("PYTHONUTF8", "1")
         .env("PYTHONIOENCODING", "utf-8:replace");
 
     #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.creation_flags(BG_SUBPROCESS_FLAGS);
 
-    let out = tokio::time::timeout(std::time::Duration::from_secs(20), cmd.output())
-        .await
-        .ok()?
-        .ok()?;
+    let out = match tokio::time::timeout(std::time::Duration::from_secs(20), cmd.output()).await {
+        Ok(Ok(o)) => o,
+        Ok(Err(e)) => {
+            logger::warn(
+                "media",
+                Some(task_id),
+                format!("yt-dlp stream resolver spawn failed: {e}"),
+            );
+            return DirectResolveOutcome::Fallback;
+        }
+        Err(_) => {
+            logger::warn(
+                "media",
+                Some(task_id),
+                format!(
+                    "yt-dlp stream resolver TIMED OUT after {} -> falling back to yt-dlp download",
+                    logger::fmt_elapsed(t0.elapsed())
+                ),
+            );
+            return DirectResolveOutcome::Fallback;
+        }
+    };
     if !out.status.success() {
-        return None;
+        let err_s = clean_ytdlp_error(&String::from_utf8_lossy(&out.stderr));
+        if is_permanent_unavailable_error(&err_s) {
+            logger::error(
+                "media",
+                Some(task_id),
+                format!(
+                    "Permanent video unavailable error [+{}] -> failing fast without duplicate yt-dlp retry: {err_s}",
+                    logger::fmt_elapsed(t0.elapsed())
+                ),
+            );
+            return DirectResolveOutcome::PermanentError(err_s);
+        }
+        logger::warn(
+            "media",
+            Some(task_id),
+            format!(
+                "yt-dlp stream resolver exited {:?} ({}) [+{}] -> falling back to yt-dlp download",
+                out.status.code(),
+                if err_s.is_empty() { "no stderr" } else { &err_s },
+                logger::fmt_elapsed(t0.elapsed())
+            ),
+        );
+        return DirectResolveOutcome::Fallback;
     }
 
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let json_line = stdout.lines().find(|l| l.trim_start().starts_with('{'))?;
-    let root: Value = serde_json::from_str(json_line).ok()?;
+    let Some(json_line) = stdout.lines().find(|l| l.trim_start().starts_with('{')) else {
+        return DirectResolveOutcome::Fallback;
+    };
+    let Ok(root) = serde_json::from_str::<Value>(json_line) else {
+        return DirectResolveOutcome::Fallback;
+    };
+    // Cache full metadata JSON so resumes/retries or subsequent quality picks hit in 0ms
+    put_cached_probe(probe_cache, url, root.clone()).await;
 
     let root_headers = extract_root_headers(&root);
     let mut streams = Vec::new();
@@ -1274,12 +1744,40 @@ async fn resolve_direct_streams(
     }
 
     if streams.is_empty() || streams.len() > 2 {
-        return None;
+        logger::info(
+            "media",
+            Some(task_id),
+            format!(
+                "resolve_direct_streams: got {} stream(s) [+{}] -> falling back to yt-dlp",
+                streams.len(),
+                logger::fmt_elapsed(t0.elapsed())
+            ),
+        );
+        return DirectResolveOutcome::Fallback;
     }
     if !streams.iter().all(is_direct_range_protocol) {
-        return None;
+        let protos: Vec<&str> = streams.iter().map(|s| s.protocol.as_str()).collect();
+        logger::info(
+            "media",
+            Some(task_id),
+            format!(
+                "resolve_direct_streams: non-range protocol(s) {protos:?} [+{}] -> falling back to yt-dlp",
+                logger::fmt_elapsed(t0.elapsed())
+            ),
+        );
+        return DirectResolveOutcome::Fallback;
     }
-    Some(streams)
+    let exts: Vec<&str> = streams.iter().map(|s| s.ext.as_str()).collect();
+    logger::ok(
+        "media",
+        Some(task_id),
+        format!(
+            "resolve_direct_streams: resolved {} direct stream(s) {exts:?} [+{}]",
+            streams.len(),
+            logger::fmt_elapsed(t0.elapsed())
+        ),
+    );
+    DirectResolveOutcome::Streams(streams)
 }
 
 fn build_header_map(headers: &[(String, String)]) -> reqwest::header::HeaderMap {
@@ -1344,14 +1842,19 @@ async fn probe_stream_range(
 /// (prevents CDN throttling and auto-resumes dropped connections cleanly).
 async fn download_range_to_part(
     client: reqwest::Client,
+    limiter: BandwidthLimiter,
     url: String,
     headers: Vec<(String, String)>,
     part_path: PathBuf,
     start: u64,
     end: u64,
     cancel_flag: Arc<AtomicBool>,
+    abort_flag: Arc<AtomicBool>,
     total_acc: Arc<AtomicU64>,
     seg_acc: Arc<AtomicU64>,
+    seg_state: Arc<AtomicU8>,
+    task_id: String,
+    seg_label: String,
 ) -> Result<(), String> {
     let expected_len = end.saturating_sub(start) + 1;
     let existing_len = tokio::fs::metadata(&part_path)
@@ -1365,6 +1868,7 @@ async fn download_range_to_part(
         seg_acc.fetch_add(existing_len, Ordering::Relaxed);
     }
     if existing_len >= expected_len {
+        seg_state.store(M_SEG_DONE, Ordering::Relaxed);
         return Ok(());
     }
 
@@ -1390,6 +1894,10 @@ async fn download_range_to_part(
         if cancel_flag.load(Ordering::Relaxed) {
             return Err("Stopped".to_string());
         }
+        if abort_flag.load(Ordering::Relaxed) {
+            seg_state.store(M_SEG_FAILED, Ordering::Relaxed);
+            return Err("Aborted after sibling HTTP error".to_string());
+        }
         let sub_end = (cursor + SUB_CHUNK_BYTES - 1).min(end);
         let range_val = format!("bytes={cursor}-{sub_end}");
 
@@ -1398,6 +1906,11 @@ async fn download_range_to_part(
             if cancel_flag.load(Ordering::Relaxed) {
                 return Err("Stopped".to_string());
             }
+            if abort_flag.load(Ordering::Relaxed) {
+                seg_state.store(M_SEG_FAILED, Ordering::Relaxed);
+                return Err("Aborted after sibling HTTP error".to_string());
+            }
+            seg_state.store(M_SEG_WAITING_HTTP, Ordering::Relaxed);
             let req_res = client
                 .get(&url)
                 .headers(hdrs.clone())
@@ -1407,11 +1920,16 @@ async fn download_range_to_part(
 
             match req_res {
                 Ok(mut resp) if resp.status().is_success() || resp.status().as_u16() == 206 => {
+                    seg_state.store(M_SEG_STREAMING, Ordering::Relaxed);
                     let mut got_this_req = 0u64;
                     let mut stream_err: Option<String> = None;
                     while let Some(chunk_res) = resp.chunk().await.transpose() {
                         if cancel_flag.load(Ordering::Relaxed) {
                             return Err("Stopped".to_string());
+                        }
+                        if abort_flag.load(Ordering::Relaxed) {
+                            seg_state.store(M_SEG_FAILED, Ordering::Relaxed);
+                            return Err("Aborted after sibling HTTP error".to_string());
                         }
                         match chunk_res {
                             Ok(bytes) => {
@@ -1426,6 +1944,7 @@ async fn download_range_to_part(
                                 got_this_req += take as u64;
                                 total_acc.fetch_add(take as u64, Ordering::Relaxed);
                                 seg_acc.fetch_add(take as u64, Ordering::Relaxed);
+                                limiter.consume(take).await;
                             }
                             Err(e) => {
                                 stream_err = Some(e.to_string());
@@ -1439,24 +1958,59 @@ async fn download_range_to_part(
                         break;
                     }
                     attempt += 1;
-                    if attempt >= 4 {
+                    logger::warn(
+                        "media",
+                        Some(&task_id),
+                        format!(
+                            "{seg_label} chunk incomplete (attempt {attempt}/3): {}",
+                            stream_err.as_deref().unwrap_or("short read")
+                        ),
+                    );
+                    if attempt >= 3 {
+                        seg_state.store(M_SEG_FAILED, Ordering::Relaxed);
                         return Err(stream_err.unwrap_or_else(|| "Incomplete range chunk".to_string()));
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(200 * attempt as u64)).await;
+                }
+                Ok(resp) => {
+                    let st = resp.status();
+                    let code = st.as_u16();
+                    // Fail fast on non-retryable auth/forbidden/gone errors so we never hammer CDNs or waste 3s
+                    if matches!(code, 401 | 403 | 404 | 410) {
+                        seg_state.store(M_SEG_FAILED, Ordering::Relaxed);
+                        if !abort_flag.swap(true, Ordering::Relaxed) {
+                            logger::warn(
+                                "media",
+                                Some(&task_id),
+                                format!("{seg_label} HTTP {st} -> failing fast & aborting sibling segments"),
+                            );
+                        }
+                        return Err(format!("HTTP {st}"));
+                    }
+                    attempt += 1;
+                    logger::warn(
+                        "media",
+                        Some(&task_id),
+                        format!("{seg_label} HTTP {st} (attempt {attempt}/3)"),
+                    );
+                    if attempt >= 3 {
+                        seg_state.store(M_SEG_FAILED, Ordering::Relaxed);
+                        return Err(format!("HTTP {st}"));
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(250 * attempt as u64)).await;
                 }
-                Ok(resp) => {
-                    attempt += 1;
-                    if attempt >= 4 {
-                        return Err(format!("HTTP {}", resp.status()));
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(300 * attempt as u64)).await;
-                }
                 Err(e) => {
                     attempt += 1;
-                    if attempt >= 4 {
+                    logger::warn(
+                        "media",
+                        Some(&task_id),
+                        format!("{seg_label} network error (attempt {attempt}/3): {e}"),
+                    );
+                    if attempt >= 3 {
+                        seg_state.store(M_SEG_FAILED, Ordering::Relaxed);
                         return Err(format!("Network error: {e}"));
                     }
-                    tokio::time::sleep(std::time::Duration::from_millis(300 * attempt as u64)).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(250 * attempt as u64)).await;
                 }
             }
         }
@@ -1465,30 +2019,40 @@ async fn download_range_to_part(
     file.flush()
         .await
         .map_err(|e| format!("Part flush error: {e}"))?;
+    seg_state.store(M_SEG_DONE, Ordering::Relaxed);
     Ok(())
 }
 
 async fn download_whole_stream_to_file(
     client: reqwest::Client,
+    limiter: BandwidthLimiter,
     stream: ResolvedStream,
     out_path: PathBuf,
     known_size: u64,
     supports_range: bool,
     cancel_flag: Arc<AtomicBool>,
+    abort_flag: Arc<AtomicBool>,
     total_acc: Arc<AtomicU64>,
+    task_id: String,
 ) -> Result<(), String> {
     if supports_range && known_size > 0 {
         let dummy_seg = Arc::new(AtomicU64::new(0));
+        let dummy_state = Arc::new(AtomicU8::new(M_SEG_WAITING_HTTP));
         return download_range_to_part(
             client,
+            limiter,
             stream.url,
             stream.headers,
             out_path,
             0,
             known_size - 1,
             cancel_flag,
+            abort_flag,
             total_acc,
             dummy_seg,
+            dummy_state,
+            task_id,
+            "audio".to_string(),
         )
         .await;
     }
@@ -1514,12 +2078,19 @@ async fn download_whole_stream_to_file(
             .await
             .map_err(|e| format!("Write error: {e}"))?;
         total_acc.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+        limiter.consume(chunk.len()).await;
     }
     file.flush().await.map_err(|e| format!("Flush error: {e}"))?;
     Ok(())
 }
 
 async fn combine_part_files(part_paths: &[PathBuf], combined_path: &Path) -> Result<(), String> {
+    if part_paths.len() == 1 {
+        let _ = tokio::fs::remove_file(combined_path).await;
+        if tokio::fs::rename(&part_paths[0], combined_path).await.is_ok() {
+            return Ok(());
+        }
+    }
     let mut out = tokio::fs::File::create(combined_path)
         .await
         .map_err(|e| format!("Failed to create combined file: {e}"))?;
@@ -1551,17 +2122,69 @@ async fn combine_part_files(part_paths: &[PathBuf], combined_path: &Path) -> Res
     Ok(())
 }
 
-async fn run_ffmpeg_cmd(ffmpeg: &str, args: &[&str]) -> bool {
+async fn run_ffmpeg_cmd(
+    ffmpeg_sem: &Semaphore,
+    task_id: &str,
+    label: &str,
+    ffmpeg: &str,
+    args: &[&str],
+) -> bool {
+    let _permit = match ffmpeg_sem.acquire().await {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+    let t0 = Instant::now();
+    logger::info("ffmpeg", Some(task_id), format!("WAITING ffmpeg ({label})..."));
     let mut cmd = Command::new(ffmpeg);
-    cmd.args(args).stdout(Stdio::null()).stderr(Stdio::null());
+    // Cap FFmpeg worker threads to 2 and run at IDLE priority so CPU stays cool & responsive
+    cmd.args(["-threads", "2"])
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
     #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd.status().await.map(|s| s.success()).unwrap_or(false)
+    cmd.creation_flags(FFMPEG_LOW_CPU_FLAGS);
+    match cmd.output().await {
+        Ok(out) if out.status.success() => {
+            logger::ok(
+                "ffmpeg",
+                Some(task_id),
+                format!("ffmpeg ({label}) OK [+{}]", logger::fmt_elapsed(t0.elapsed())),
+            );
+            true
+        }
+        Ok(out) => {
+            let err_tail = String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("unknown error")
+                .trim()
+                .to_string();
+            logger::warn(
+                "ffmpeg",
+                Some(task_id),
+                format!(
+                    "ffmpeg ({label}) FAILED (exit {:?}) [+{}]: {err_tail}",
+                    out.status.code(),
+                    logger::fmt_elapsed(t0.elapsed())
+                ),
+            );
+            false
+        }
+        Err(e) => {
+            logger::error("ffmpeg", Some(task_id), format!("ffmpeg ({label}) spawn error: {e}"));
+            false
+        }
+    }
 }
 
 async fn try_multithreaded_media_download(
     app: &AppHandle,
-    ytdlp: &str,
+    limiter: &BandwidthLimiter,
+    ffmpeg_sem: &Semaphore,
+    native_yt: &NativeYouTubeEngine,
+    use_native: bool,
+    ytdlp: Option<&str>,
     ffmpeg: Option<&str>,
     task_id: &str,
     url: &str,
@@ -1573,48 +2196,131 @@ async fn try_multithreaded_media_download(
     probe_cache: &Arc<Mutex<HashMap<String, (Instant, Value)>>>,
     referrer: Option<&str>,
 ) -> Result<bool, String> {
-    let streams = match resolve_direct_streams(ytdlp, url, quality, ffmpeg.is_some(), probe_cache, referrer).await {
-        Some(s) => s,
-        None => return Ok(false), // Fallback to yt-dlp
+    let mt_t0 = Instant::now();
+    let spec = MediaFormatSpec::parse(quality);
+    let streams = match resolve_direct_streams(
+        task_id,
+        ytdlp,
+        native_yt,
+        use_native,
+        url,
+        quality,
+        ffmpeg.is_some(),
+        probe_cache,
+        referrer,
+    )
+    .await
+    {
+        DirectResolveOutcome::Streams(s) => s,
+        DirectResolveOutcome::Fallback => return Ok(false), // Fallback to yt-dlp
+        DirectResolveOutcome::PermanentError(msg) => return Err(format!("PERMANENT:{msg}")),
     };
 
-    if (streams.len() == 2
-        || ((quality == "mp3" || quality == "m4a") && streams[0].ext != quality))
-        && ffmpeg.is_none()
-    {
+    let needs_ffmpeg = streams.len() == 2
+        || (spec.is_audio() && streams[0].ext != spec.output_ext())
+        || (!spec.is_audio() && streams[0].ext != spec.output_ext());
+    if needs_ffmpeg && ffmpeg.is_none() {
+        logger::warn(
+            "media",
+            Some(task_id),
+            "FFmpeg missing for mux/format conversion -> falling back to yt-dlp",
+        );
         return Ok(false);
     }
 
-    let client = reqwest::Client::builder()
+    let is_googlevideo = streams[0].url.to_ascii_lowercase().contains("googlevideo.com");
+    let mut client_builder = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(60))
-        .build()
-        .map_err(|e| e.to_string())?;
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .tcp_nodelay(true);
+    if is_googlevideo {
+        // Match yt-dlp --force-ipv4 signed `ip=` parameter so dual-stack hosts never get HTTP 403
+        client_builder = client_builder
+            .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+    }
+    let client = client_builder.build().map_err(|e| e.to_string())?;
 
-    let (primary_total, primary_ranges) = probe_stream_range(&client, &streams[0]).await;
+    let probe_t0 = Instant::now();
+    // Skip redundant Range bytes=0-0 probe on googlevideo.com when yt-dlp already gave exact filesize
+    // (cuts googlevideo burst hits in half and saves 100-250ms per track).
+    let (primary_total, primary_ranges) =
+        if is_googlevideo && streams[0].filesize >= 512 * 1024 {
+            (streams[0].filesize, true)
+        } else {
+            logger::debug("media", Some(task_id), "WAITING primary stream Range probe...");
+            probe_stream_range(&client, &streams[0]).await
+        };
     if !primary_ranges || primary_total < 512 * 1024 {
+        logger::info(
+            "media",
+            Some(task_id),
+            format!(
+                "Primary stream range probe: size={} ranges={primary_ranges} [+{}] -> falling back to yt-dlp",
+                logger::fmt_bytes(primary_total),
+                logger::fmt_elapsed(probe_t0.elapsed())
+            ),
+        );
         return Ok(false); // Fallback to yt-dlp for tiny/non-ranged streams
     }
 
     let (audio_total, audio_ranges) = if streams.len() == 2 {
-        probe_stream_range(&client, &streams[1]).await
+        if is_googlevideo && streams[1].filesize > 0 {
+            (streams[1].filesize, true)
+        } else {
+            probe_stream_range(&client, &streams[1]).await
+        }
     } else {
         (0, false)
     };
 
     let grand_total = primary_total.saturating_add(audio_total);
+    // Adaptive connection count: avoid hammering googlevideo.com with 8 parallel connections
+    // on tiny 4-6 MB audio files (which triggers HTTP 403 Forbidden rate limiting).
+    let effective_threads: usize = if is_googlevideo {
+        if primary_total < 10 * 1024 * 1024 {
+            1
+        } else {
+            num_threads.min(4)
+        }
+    } else if primary_total < 4 * 1024 * 1024 {
+        num_threads.min(2)
+    } else if primary_total < 16 * 1024 * 1024 {
+        num_threads.min(4)
+    } else {
+        num_threads
+    }
+    .max(1);
 
+    logger::info(
+        "media",
+        Some(task_id),
+        format!(
+            "MODE direct multi-threaded ({}x, req={}x) primary={} audio={} total={} [probe +{}]",
+            effective_threads,
+            num_threads,
+            logger::fmt_bytes(primary_total),
+            logger::fmt_bytes(audio_total),
+            logger::fmt_bytes(grand_total),
+            logger::fmt_elapsed(probe_t0.elapsed())
+        ),
+    );
+
+    let abort_flag = Arc::new(AtomicBool::new(false));
     let downloaded_total = Arc::new(AtomicU64::new(0));
-    let segment_done: Vec<Arc<AtomicU64>> = (0..num_threads)
+    let segment_done: Vec<Arc<AtomicU64>> = (0..effective_threads)
         .map(|_| Arc::new(AtomicU64::new(0)))
         .collect();
-    let mut segment_lengths = Vec::with_capacity(num_threads);
-    let mut part_paths = Vec::with_capacity(num_threads);
-    let mut handles = Vec::with_capacity(num_threads);
+    let segment_state: Vec<Arc<AtomicU8>> = (0..effective_threads)
+        .map(|_| Arc::new(AtomicU8::new(M_SEG_WAITING_HTTP)))
+        .collect();
+    let mut segment_lengths = Vec::with_capacity(effective_threads);
+    let mut part_paths = Vec::with_capacity(effective_threads);
+    let mut handles = Vec::with_capacity(effective_threads);
 
-    let seg_size = primary_total / num_threads as u64;
-    for i in 0..num_threads {
+    let seg_size = primary_total / effective_threads as u64;
+    for i in 0..effective_threads {
         let start = i as u64 * seg_size;
-        let end = if i == num_threads - 1 {
+        let end = if i == effective_threads - 1 {
             primary_total - 1
         } else {
             (i as u64 + 1) * seg_size - 1
@@ -1624,14 +2330,18 @@ async fn try_multithreaded_media_download(
         part_paths.push(p_path.clone());
 
         let c = client.clone();
+        let lim = limiter.clone();
         let u = streams[0].url.clone();
         let h = streams[0].headers.clone();
         let cf = cancel_flag.clone();
+        let af = abort_flag.clone();
         let ta = downloaded_total.clone();
         let sa = segment_done[i].clone();
+        let st = segment_state[i].clone();
+        let tid_c = task_id.to_string();
 
         handles.push(tokio::spawn(async move {
-            download_range_to_part(c, u, h, p_path, start, end, cf, ta, sa).await
+            download_range_to_part(c, lim, u, h, p_path, start, end, cf, af, ta, sa, st, tid_c, format!("seg#{i}")).await
         }));
     }
 
@@ -1643,12 +2353,15 @@ async fn try_multithreaded_media_download(
 
     let audio_handle = if let Some(ref a_path) = audio_tmp_path {
         let c = client.clone();
+        let lim = limiter.clone();
         let s = streams[1].clone();
         let p = a_path.clone();
         let cf = cancel_flag.clone();
+        let af = abort_flag.clone();
         let ta = downloaded_total.clone();
+        let tid_c = task_id.to_string();
         Some(tokio::spawn(async move {
-            download_whole_stream_to_file(c, s, p, audio_total, audio_ranges, cf, ta).await
+            download_whole_stream_to_file(c, lim, s, p, audio_total, audio_ranges, cf, af, ta, tid_c).await
         }))
     } else {
         None
@@ -1656,9 +2369,14 @@ async fn try_multithreaded_media_download(
 
     let mut last_bytes = 0u64;
     let mut last_tick = Instant::now();
+    let mut last_progress_log = Instant::now();
+    let mut last_nonzero_at = Instant::now();
+    let mut last_stall_log = Instant::now()
+        .checked_sub(std::time::Duration::from_secs(10))
+        .unwrap_or_else(Instant::now);
 
     loop {
-        tokio::time::sleep(std::time::Duration::from_millis(160)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
 
         if cancel_flag.load(Ordering::Relaxed) {
             // Keep .part files inside C-drive temp_dir so pausing preserves progress cleanly
@@ -1671,6 +2389,10 @@ async fn try_multithreaded_media_download(
         let speed_bps = (delta as f64 / elapsed) as u64;
         last_bytes = done_now;
         last_tick = Instant::now();
+
+        if delta > 0 {
+            last_nonzero_at = Instant::now();
+        }
 
         let seg_pcts: Vec<u8> = segment_done
             .iter()
@@ -1689,6 +2411,63 @@ async fn try_multithreaded_media_download(
             .as_ref()
             .map(|h| h.is_finished())
             .unwrap_or(true);
+
+        let stall_secs = last_nonzero_at.elapsed().as_secs_f64();
+        if !(primary_done && audio_done) && stall_secs >= 3.0 && last_stall_log.elapsed().as_secs() >= 3 {
+            last_stall_log = Instant::now();
+            let mut waiting: Vec<String> = segment_state
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, st)| {
+                    let s = st.load(Ordering::Relaxed);
+                    if s == M_SEG_DONE {
+                        return None;
+                    }
+                    let st_label = match s {
+                        M_SEG_WAITING_HTTP => "waiting HTTP",
+                        M_SEG_STREAMING => "streaming",
+                        M_SEG_FAILED => "failed",
+                        _ => "busy",
+                    };
+                    Some(format!("seg#{idx}({}% {st_label})", seg_pcts[idx]))
+                })
+                .collect();
+            if !audio_done {
+                waiting.push("audio(downloading)".to_string());
+            }
+            logger::warn(
+                "media",
+                Some(task_id),
+                format!(
+                    "STALLED {:.1}s (0 B/s) — waiting on: {}",
+                    stall_secs,
+                    if waiting.is_empty() {
+                        "worker finish".to_string()
+                    } else {
+                        waiting.join(", ")
+                    }
+                ),
+            );
+        } else if last_progress_log.elapsed().as_secs() >= 2 && !(primary_done && audio_done) {
+            last_progress_log = Instant::now();
+            let pct = if grand_total > 0 {
+                ((done_now * 100) / grand_total).min(100)
+            } else {
+                0
+            };
+            logger::info(
+                "media",
+                Some(task_id),
+                format!(
+                    "PROGRESS {}% ({}/{}) @ {} | segs={:?}",
+                    pct,
+                    logger::fmt_bytes(done_now),
+                    logger::fmt_bytes(grand_total),
+                    logger::fmt_speed(speed_bps),
+                    seg_pcts
+                ),
+            );
+        }
 
         let _ = app.emit(
             "download://progress",
@@ -1710,16 +2489,30 @@ async fn try_multithreaded_media_download(
     }
 
     let mut worker_failed = false;
-    for h in handles {
+    for (idx, h) in handles.into_iter().enumerate() {
         match h.await {
             Ok(Ok(())) => {}
-            _ => worker_failed = true,
+            Ok(Err(e)) => {
+                logger::warn("media", Some(task_id), format!("Worker seg#{idx} failed: {e}"));
+                worker_failed = true;
+            }
+            Err(e) => {
+                logger::error("media", Some(task_id), format!("Worker seg#{idx} panicked: {e}"));
+                worker_failed = true;
+            }
         }
     }
     if let Some(ah) = audio_handle {
         match ah.await {
             Ok(Ok(())) => {}
-            _ => worker_failed = true,
+            Ok(Err(e)) => {
+                logger::warn("media", Some(task_id), format!("Audio stream worker failed: {e}"));
+                worker_failed = true;
+            }
+            Err(e) => {
+                logger::error("media", Some(task_id), format!("Audio stream worker panicked: {e}"));
+                worker_failed = true;
+            }
         }
     }
 
@@ -1728,6 +2521,11 @@ async fn try_multithreaded_media_download(
     }
 
     if worker_failed {
+        logger::warn(
+            "media",
+            Some(task_id),
+            "Direct multi-threaded worker failed -> cleaning partial segments and falling back to yt-dlp",
+        );
         for p in &part_paths {
             let _ = tokio::fs::remove_file(p).await;
         }
@@ -1747,20 +2545,32 @@ async fn try_multithreaded_media_download(
             speed_bps: 0,
             status: "downloading".to_string(),
             save_path: expected_path.to_string(),
-            segment_progress: vec![100; num_threads],
+            segment_progress: vec![100; effective_threads],
             error: None,
         },
     );
 
     // Phase 3: Combine all p{i}.part segments and mux inside temp_dir before atomic move to destination
+    let combine_t0 = Instant::now();
+    logger::info(
+        "media",
+        Some(task_id),
+        format!("COMBINE {} parts -> primary.{} ({})", part_paths.len(), streams[0].ext, logger::fmt_bytes(primary_total)),
+    );
     let primary_combined = temp_dir.join(format!("primary.{}", streams[0].ext));
-    if combine_part_files(&part_paths, &primary_combined).await.is_err() {
+    if let Err(err) = combine_part_files(&part_paths, &primary_combined).await {
+        logger::warn("media", Some(task_id), format!("COMBINE failed: {err} -> falling back to yt-dlp"));
         let _ = tokio::fs::remove_file(&primary_combined).await;
         if let Some(ref a_path) = audio_tmp_path {
             let _ = tokio::fs::remove_file(a_path).await;
         }
         return Ok(false);
     }
+    logger::debug(
+        "media",
+        Some(task_id),
+        format!("COMBINE OK [+{}]", logger::fmt_elapsed(combine_t0.elapsed())),
+    );
 
     let out_ext = Path::new(expected_path)
         .extension()
@@ -1772,89 +2582,270 @@ async fn try_multithreaded_media_download(
     let final_ok = if let (Some(ref a_path), Some(ff)) = (&audio_tmp_path, ffmpeg) {
         let p_str = primary_combined.to_string_lossy().to_string();
         let a_str = a_path.to_string_lossy().to_string();
-        let copied = run_ffmpeg_cmd(
-            ff,
-            &[
-                "-y",
-                "-i",
-                &p_str,
-                "-i",
-                &a_str,
-                "-c",
-                "copy",
-                "-movflags",
-                "+faststart",
-                &staged_str,
-            ],
-        )
-        .await;
-        if copied {
-            true
-        } else {
-            run_ffmpeg_cmd(
-                ff,
-                &[
-                    "-y",
-                    "-i",
-                    &p_str,
-                    "-i",
-                    &a_str,
-                    "-c:v",
-                    "copy",
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    "192k",
-                    "-movflags",
-                    "+faststart",
-                    &staged_str,
-                ],
-            )
-            .await
+        match spec {
+            MediaFormatSpec::Video { container: "mkv", .. } => {
+                // MKV natively holds H.264/VP9/AV1 + AAC/Opus with instant lossless stream copy
+                run_ffmpeg_cmd(
+                    ffmpeg_sem,
+                    task_id,
+                    "mux mkv -c copy",
+                    ff,
+                    &["-y", "-i", &p_str, "-i", &a_str, "-c", "copy", &staged_str],
+                )
+                .await
+            }
+            MediaFormatSpec::Video { container: "webm", .. } => {
+                let copied = run_ffmpeg_cmd(
+                    ffmpeg_sem,
+                    task_id,
+                    "mux webm -c copy",
+                    ff,
+                    &["-y", "-i", &p_str, "-i", &a_str, "-c", "copy", &staged_str],
+                )
+                .await;
+                if copied {
+                    true
+                } else {
+                    run_ffmpeg_cmd(
+                        ffmpeg_sem,
+                        task_id,
+                        "convert webm (vp9+opus)",
+                        ff,
+                        &[
+                            "-y", "-i", &p_str, "-i", &a_str,
+                            "-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-cpu-used", "4", "-row-mt", "1",
+                            "-c:a", "libopus", "-b:a", "160k",
+                            &staged_str,
+                        ],
+                    )
+                    .await
+                }
+            }
+            _ => {
+                let copied = run_ffmpeg_cmd(
+                    ffmpeg_sem,
+                    task_id,
+                    "mux mp4 -c copy",
+                    ff,
+                    &[
+                        "-y", "-i", &p_str, "-i", &a_str,
+                        "-c", "copy", "-movflags", "+faststart",
+                        &staged_str,
+                    ],
+                )
+                .await;
+                if copied {
+                    true
+                } else {
+                    let aac_mux = run_ffmpeg_cmd(
+                        ffmpeg_sem,
+                        task_id,
+                        "mux mp4 -c:v copy -c:a aac",
+                        ff,
+                        &[
+                            "-y", "-i", &p_str, "-i", &a_str,
+                            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                            "-movflags", "+faststart",
+                            &staged_str,
+                        ],
+                    )
+                    .await;
+                    if aac_mux {
+                        true
+                    } else {
+                        run_ffmpeg_cmd(
+                            ffmpeg_sem,
+                            task_id,
+                            "convert mp4 (h264+aac)",
+                            ff,
+                            &[
+                                "-y", "-i", &p_str, "-i", &a_str,
+                                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                                "-c:a", "aac", "-b:a", "192k",
+                                "-movflags", "+faststart",
+                                &staged_str,
+                            ],
+                        )
+                        .await
+                    }
+                }
+            }
         }
-    } else if streams[0].ext == quality
-        || (quality == "best"
-            && ["mp3", "m4a", "wav", "flac", "ogg", "opus", "aac", "mp4"]
-                .contains(&streams[0].ext.as_str()))
-    {
+    } else if streams[0].ext == out_ext {
+        // Native exact format match -> instant zero-transcode rename!
         let _ = tokio::fs::remove_file(&staged_final).await;
         tokio::fs::rename(&primary_combined, &staged_final)
             .await
             .is_ok()
-    } else if quality == "mp3" {
+    } else if let MediaFormatSpec::Audio { ext, bitrate_kbps } = spec {
         if let Some(ff) = ffmpeg {
             let p_str = primary_combined.to_string_lossy().to_string();
-            run_ffmpeg_cmd(
-                ff,
-                &["-y", "-i", &p_str, "-vn", "-c:a", "libmp3lame", "-q:a", "2", &staged_str],
-            )
-            .await
+            match ext {
+                "mp3" => {
+                    if let Some(br) = bitrate_kbps {
+                        let br_arg = format!("{br}k");
+                        run_ffmpeg_cmd(
+                            ffmpeg_sem,
+                            task_id,
+                            "convert mp3 (cbr)",
+                            ff,
+                            &[
+                                "-y", "-i", &p_str, "-vn",
+                                "-c:a", "libmp3lame", "-b:a", &br_arg, "-compression_level", "5",
+                                &staged_str,
+                            ],
+                        )
+                        .await
+                    } else {
+                        run_ffmpeg_cmd(
+                            ffmpeg_sem,
+                            task_id,
+                            "convert mp3 (fast vbr)",
+                            ff,
+                            &[
+                                "-y", "-i", &p_str, "-vn",
+                                "-c:a", "libmp3lame", "-q:a", "2", "-compression_level", "7",
+                                &staged_str,
+                            ],
+                        )
+                        .await
+                    }
+                }
+                "m4a" => {
+                    run_ffmpeg_cmd(
+                        ffmpeg_sem,
+                        task_id,
+                        "convert m4a (aac)",
+                        ff,
+                        &["-y", "-i", &p_str, "-vn", "-c:a", "aac", "-b:a", "192k", &staged_str],
+                    )
+                    .await
+                }
+                "opus" => {
+                    let copied = run_ffmpeg_cmd(
+                        ffmpeg_sem,
+                        task_id,
+                        "extract opus (copy)",
+                        ff,
+                        &["-y", "-i", &p_str, "-vn", "-c:a", "copy", &staged_str],
+                    )
+                    .await;
+                    if copied {
+                        true
+                    } else {
+                        run_ffmpeg_cmd(
+                            ffmpeg_sem,
+                            task_id,
+                            "convert opus",
+                            ff,
+                            &["-y", "-i", &p_str, "-vn", "-c:a", "libopus", "-b:a", "160k", &staged_str],
+                        )
+                        .await
+                    }
+                }
+                "flac" => {
+                    run_ffmpeg_cmd(
+                        ffmpeg_sem,
+                        task_id,
+                        "convert flac (lossless)",
+                        ff,
+                        &["-y", "-i", &p_str, "-vn", "-c:a", "flac", "-compression_level", "5", &staged_str],
+                    )
+                    .await
+                }
+                "wav" => {
+                    run_ffmpeg_cmd(
+                        ffmpeg_sem,
+                        task_id,
+                        "convert wav (pcm)",
+                        ff,
+                        &["-y", "-i", &p_str, "-vn", "-c:a", "pcm_s16le", &staged_str],
+                    )
+                    .await
+                }
+                "ogg" => {
+                    run_ffmpeg_cmd(
+                        ffmpeg_sem,
+                        task_id,
+                        "convert ogg (vorbis)",
+                        ff,
+                        &["-y", "-i", &p_str, "-vn", "-c:a", "libvorbis", "-q:a", "6", &staged_str],
+                    )
+                    .await
+                }
+                _ => false,
+            }
         } else {
             false
         }
-    } else if quality == "m4a" {
-        if let Some(ff) = ffmpeg {
-            let p_str = primary_combined.to_string_lossy().to_string();
-            run_ffmpeg_cmd(
-                ff,
-                &["-y", "-i", &p_str, "-vn", "-c:a", "aac", "-b:a", "192k", &staged_str],
-            )
-            .await
-        } else {
-            false
-        }
-    } else if streams[0].ext == "mp4" {
-        let _ = tokio::fs::remove_file(&staged_final).await;
-        tokio::fs::rename(&primary_combined, &staged_final)
-            .await
-            .is_ok()
     } else if let Some(ff) = ffmpeg {
         let p_str = primary_combined.to_string_lossy().to_string();
-        run_ffmpeg_cmd(
-            ff,
-            &["-y", "-i", &p_str, "-c", "copy", "-movflags", "+faststart", &staged_str],
-        )
-        .await
+        match out_ext {
+            "mkv" => {
+                run_ffmpeg_cmd(
+                    ffmpeg_sem,
+                    task_id,
+                    "remux mkv",
+                    ff,
+                    &["-y", "-i", &p_str, "-c", "copy", &staged_str],
+                )
+                .await
+            }
+            "webm" => {
+                let copied = run_ffmpeg_cmd(
+                    ffmpeg_sem,
+                    task_id,
+                    "remux webm",
+                    ff,
+                    &["-y", "-i", &p_str, "-c", "copy", &staged_str],
+                )
+                .await;
+                if copied {
+                    true
+                } else {
+                    run_ffmpeg_cmd(
+                        ffmpeg_sem,
+                        task_id,
+                        "convert webm",
+                        ff,
+                        &[
+                            "-y", "-i", &p_str,
+                            "-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-cpu-used", "4", "-row-mt", "1",
+                            "-c:a", "libopus", "-b:a", "160k",
+                            &staged_str,
+                        ],
+                    )
+                    .await
+                }
+            }
+            _ => {
+                let copied = run_ffmpeg_cmd(
+                    ffmpeg_sem,
+                    task_id,
+                    "remux mp4",
+                    ff,
+                    &["-y", "-i", &p_str, "-c", "copy", "-movflags", "+faststart", &staged_str],
+                )
+                .await;
+                if copied {
+                    true
+                } else {
+                    run_ffmpeg_cmd(
+                        ffmpeg_sem,
+                        task_id,
+                        "convert mp4",
+                        ff,
+                        &[
+                            "-y", "-i", &p_str,
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+                            &staged_str,
+                        ],
+                    )
+                    .await
+                }
+            }
+        }
     } else {
         let _ = tokio::fs::remove_file(&staged_final).await;
         tokio::fs::rename(&primary_combined, &staged_final)
@@ -1868,14 +2859,14 @@ async fn try_multithreaded_media_download(
     }
 
     if !final_ok {
+        logger::warn("media", Some(task_id), "FFmpeg / staging failed -> falling back to yt-dlp");
         let _ = tokio::fs::remove_file(&staged_final).await;
         return Ok(false);
     }
 
-    if crate::paths::move_file_to_dest(&staged_final, Path::new(expected_path))
-        .await
-        .is_err()
-    {
+    let move_t0 = Instant::now();
+    if let Err(err) = crate::paths::move_file_to_dest(&staged_final, Path::new(expected_path)).await {
+        logger::warn("media", Some(task_id), format!("MOVE to destination failed: {err}"));
         return Ok(false);
     }
     let _ = tokio::fs::remove_dir_all(temp_dir).await;
@@ -1886,6 +2877,19 @@ async fn try_multithreaded_media_download(
         .unwrap_or(grand_total);
     let final_size = if disk_size > 0 { disk_size } else { grand_total };
 
+    logger::ok(
+        "media",
+        Some(task_id),
+        format!(
+            "DONE (direct {}x) size={} move={} total={} saved=\"{}\"",
+            effective_threads,
+            logger::fmt_bytes(final_size),
+            logger::fmt_elapsed(move_t0.elapsed()),
+            logger::fmt_elapsed(mt_t0.elapsed()),
+            expected_path
+        ),
+    );
+
     let _ = app.emit(
         "download://progress",
         DownloadProgressPayload {
@@ -1895,7 +2899,7 @@ async fn try_multithreaded_media_download(
             speed_bps: 0,
             status: "completed".to_string(),
             save_path: expected_path.to_string(),
-            segment_progress: vec![100; num_threads],
+            segment_progress: vec![100; effective_threads],
             error: None,
         },
     );
@@ -1907,11 +2911,14 @@ async fn try_multithreaded_media_download(
 pub async fn start_media_download(
     app: AppHandle,
     state: State<'_, MediaEngineState>,
+    limiter: State<'_, BandwidthLimiter>,
     req: StartMediaDownloadRequest,
 ) -> Result<String, String> {
-    let ytdlp = resolve_binary(&app, "yt-dlp.exe")
-        .or_else(|| resolve_binary(&app, "yt-dlp"))
-        .ok_or_else(|| "yt-dlp is not installed".to_string())?;
+    let ytdlp = resolve_binary(&app, "yt-dlp.exe").or_else(|| resolve_binary(&app, "yt-dlp"));
+    let use_native = state.is_native_enabled();
+    if ytdlp.is_none() && (!use_native || extract_youtube_video_id(&req.url).is_none()) {
+        return Err("yt-dlp is not installed".to_string());
+    }
     let ffmpeg = resolve_binary(&app, "ffmpeg.exe").or_else(|| resolve_binary(&app, "ffmpeg"));
 
     let resolved_dir = if req.download_dir.starts_with("~/") || req.download_dir == "~" {
@@ -1923,7 +2930,8 @@ pub async fn start_media_download(
         PathBuf::from(&req.download_dir)
     };
 
-    let is_audio = req.quality == "mp3" || req.quality == "m4a";
+    let spec = MediaFormatSpec::parse(&req.quality);
+    let is_audio = spec.is_audio();
     let target_dir = if req.organize_by_category {
         resolved_dir.join(if is_audio { "Rhythm" } else { "Videos" })
     } else {
@@ -1937,47 +2945,118 @@ pub async fn start_media_download(
     let clean_title = sanitize_filename(&req.title);
     let url_lower = req.url.to_ascii_lowercase();
     let url_path = url_lower.split('?').next().unwrap_or("");
-    let ext_hint = if req.quality == "mp3" {
-        "mp3"
-    } else if req.quality == "m4a" {
-        "m4a"
-    } else if let Some(aext) = ["mp3", "m4a", "wav", "flac", "ogg", "opus", "aac"]
-        .into_iter()
-        .find(|e| url_path.ends_with(&format!(".{e}")))
-    {
-        aext
+    let ext_hint = if is_audio {
+        spec.output_ext()
+    } else if req.quality.eq_ignore_ascii_case("best") {
+        if let Some(aext) = ["mp3", "m4a", "wav", "flac", "ogg", "opus", "aac"]
+            .into_iter()
+            .find(|e| url_path.ends_with(&format!(".{e}")))
+        {
+            aext
+        } else {
+            spec.output_ext()
+        }
     } else {
-        "mp4"
+        spec.output_ext()
     };
-    let expected_path = target_dir
-        .join(format!("{clean_title}.{ext_hint}"))
-        .to_string_lossy()
+
+    let mut target_path = target_dir.join(format!("{clean_title}.{ext_hint}"));
+    if target_path.exists() {
+        let existing_size = tokio::fs::metadata(&target_path)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0);
+        if req.skip_existing_files && existing_size > 0 {
+            let existing_str = target_path.to_string_lossy().to_string();
+            logger::info(
+                "media",
+                Some(&req.task_id),
+                format!(
+                    "SKIPPED existing file ({}) \"{}\"",
+                    logger::fmt_bytes(existing_size),
+                    existing_str
+                ),
+            );
+            let _ = app.emit(
+                "download://progress",
+                DownloadProgressPayload {
+                    task_id: req.task_id.clone(),
+                    downloaded_bytes: existing_size,
+                    total_bytes: existing_size,
+                    speed_bps: 0,
+                    status: "completed".to_string(),
+                    save_path: existing_str.clone(),
+                    segment_progress: vec![100],
+                    error: None,
+                },
+            );
+            return Ok(existing_str);
+        }
+        if !req.skip_existing_files {
+            for idx in 1..1000 {
+                let candidate = target_dir.join(format!("{clean_title} ({idx}).{ext_hint}"));
+                if !candidate.exists() {
+                    target_path = candidate;
+                    break;
+                }
+            }
+        }
+    }
+    let expected_path = target_path.to_string_lossy().to_string();
+    let final_stem = target_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&clean_title)
         .to_string();
     let temp_dir = crate::paths::task_temp_dir(&app, &req.task_id);
     // Keep staging path strictly ASCII & short so yt-dlp never hits Windows path/CP1252 issues;
-    // final move renames cleanly to expected_path ({clean_title}.{ext}).
+    // final move renames cleanly to expected_path ({final_stem}.{ext}).
     let out_template = temp_dir
         .join("media.%(ext)s")
         .to_string_lossy()
         .to_string();
 
-    let num_threads = req.threads.unwrap_or(8).clamp(4, 24) as usize;
+    let num_threads = req.threads.unwrap_or(8).clamp(1, 24) as usize;
     let cancel_flag = Arc::new(AtomicBool::new(false));
     {
         let mut flags = state.cancel_flags.lock().await;
+        if flags.contains_key(&req.task_id) {
+            logger::warn(
+                "media",
+                Some(&req.task_id),
+                "Duplicate start_media_download ignored (task already running)",
+            );
+            return Ok(expected_path);
+        }
         flags.insert(req.task_id.clone(), cancel_flag.clone());
     }
 
     let active_pids = state.active_pids.clone();
     let cancel_flags = state.cancel_flags.clone();
     let probe_cache = state.probe_cache.clone();
+    let ffmpeg_sem = state.ffmpeg_sem.clone();
+    let native_yt = state.native_yt.clone();
+    let bw_limiter = limiter.inner().clone();
     let task_id = req.task_id.clone();
     let url = req.url.clone();
     let quality = req.quality.clone();
     let referrer = req.referrer.clone();
     let expected_ret = expected_path.clone();
 
+    let job_title = final_stem.clone();
     tokio::spawn(async move {
+        let media_t0 = Instant::now();
+        logger::info(
+            "media",
+            Some(&task_id),
+            format!(
+                "START title=\"{}\" quality={} threads={} url={}",
+                job_title,
+                quality,
+                num_threads,
+                logger::short_url(&url)
+            ),
+        );
         // Immediate feedback tick so Live Transfer renders active state right away
         let _ = app.emit(
             "download://progress",
@@ -1996,7 +3075,11 @@ pub async fn start_media_download(
         // Attempt IDM-style parallel HTTP Range download inside temp_dir + part combiner + FFmpeg mux
         let mt_res = try_multithreaded_media_download(
             &app,
-            &ytdlp,
+            &bw_limiter,
+            &ffmpeg_sem,
+            &native_yt,
+            use_native,
+            ytdlp.as_deref(),
             ffmpeg.as_deref(),
             &task_id,
             &url,
@@ -2016,7 +3099,28 @@ pub async fn start_media_download(
                 flags.remove(&task_id);
                 return;
             }
+            Err(err_msg) if err_msg.starts_with("PERMANENT:") => {
+                let clean_err = err_msg.trim_start_matches("PERMANENT:").to_string();
+                let mut flags = cancel_flags.lock().await;
+                flags.remove(&task_id);
+                let _ = tokio::fs::remove_dir_all(&temp_dir).await;
+                let _ = app.emit(
+                    "download://progress",
+                    DownloadProgressPayload {
+                        task_id,
+                        downloaded_bytes: 0,
+                        total_bytes: 0,
+                        speed_bps: 0,
+                        status: "failed".to_string(),
+                        save_path: expected_path,
+                        segment_progress: vec![],
+                        error: Some(clean_err),
+                    },
+                );
+                return;
+            }
             Err(_) if cancel_flag.load(Ordering::Relaxed) => {
+                logger::info("media", Some(&task_id), "PAUSED by user during direct download");
                 let mut flags = cancel_flags.lock().await;
                 flags.remove(&task_id);
                 let _ = app.emit(
@@ -2035,9 +3139,32 @@ pub async fn start_media_download(
                 return;
             }
             _ => {
-                // Fall back to yt-dlp multi-fragment engine for HLS/m3u8 or non-ranged hosts
+                logger::info(
+                    "media",
+                    Some(&task_id),
+                    "MODE yt-dlp engine (HLS/m3u8 or fallback)",
+                );
             }
         }
+
+        let Some(ref ytdlp) = ytdlp else {
+            let mut flags = cancel_flags.lock().await;
+            flags.remove(&task_id);
+            let _ = app.emit(
+                "download://progress",
+                DownloadProgressPayload {
+                    task_id,
+                    downloaded_bytes: 0,
+                    total_bytes: 0,
+                    speed_bps: 0,
+                    status: "failed".to_string(),
+                    save_path: expected_path,
+                    segment_progress: vec![],
+                    error: Some("yt-dlp is not installed for fallback extraction".to_string()),
+                },
+            );
+            return;
+        };
 
         let is_yt = url.to_ascii_lowercase().contains("youtube.com")
             || url.to_ascii_lowercase().contains("youtu.be");
@@ -2060,22 +3187,24 @@ pub async fn start_media_download(
             if cancel_flag.load(Ordering::Relaxed) {
                 break;
             }
-            // Attempt 0: match browser IP family (no --force-ipv4 on CDN tokens) + --impersonate chrome + Referer/Origin
-            // Attempt 1: native urllib without --impersonate (avoids curl_cffi TLS/header 412 quirks)
-            // Attempt 2: --force-ipv4 + --impersonate chrome fallback
-            let (use_force_ipv4, use_impersonate) = if is_yt {
-                match attempt {
-                    0 => (true, false),
-                    1 => (true, true),
-                    _ => break,
-                }
-            } else {
-                match attempt {
-                    0 => (false, true),
-                    1 => (false, false),
-                    _ => (true, true),
-                }
-            };
+            // YouTube:
+            //   attempt 0 -> --force-ipv4 + --impersonate chrome (standard best audio/video)
+            //   attempt 1 -> --force-ipv4 + youtube:player_client=android_vr (bypasses visionos HTTP 403)
+            //   attempt 2 -> native transport without --force-ipv4 or --impersonate
+            let (use_force_ipv4, use_impersonate, yt_player_client): (bool, bool, Option<&str>) =
+                if is_yt {
+                    match attempt {
+                        0 => (true, true, None),
+                        1 => (true, false, Some("android_vr")),
+                        _ => (false, false, None),
+                    }
+                } else {
+                    match attempt {
+                        0 => (false, true, None),
+                        1 => (false, false, None),
+                        _ => (true, true, None),
+                    }
+                };
 
             let mut args: Vec<String> = vec![
                 "--newline".to_string(),
@@ -2103,6 +3232,10 @@ pub async fn start_media_download(
                 args.push("--impersonate".to_string());
                 args.push("chrome".to_string());
             }
+            if let Some(client_arg) = yt_player_client {
+                args.push("--extractor-args".to_string());
+                args.push(format!("youtube:player_client={client_arg}"));
+            }
             if let Some(ref r) = ref_header {
                 args.push("--referer".to_string());
                 args.push(r.clone());
@@ -2116,47 +3249,47 @@ pub async fn start_media_download(
                 args.push("--ffmpeg-location".to_string());
                 args.push(ff_path.clone());
             }
+            let limit_kbps = bw_limiter.limit_kbps();
+            if limit_kbps > 0 {
+                args.push("--limit-rate".to_string());
+                args.push(format!("{limit_kbps}K"));
+            }
 
-            match quality.as_str() {
-                "mp3" => {
+            let ytdlp_spec = MediaFormatSpec::parse(&quality);
+            match ytdlp_spec {
+                MediaFormatSpec::Audio { ext, bitrate_kbps } => {
+                    let ytdlp_audio_fmt = match ext {
+                        "ogg" => "vorbis",
+                        other => other,
+                    };
                     args.extend([
                         "-x".to_string(),
                         "--audio-format".to_string(),
-                        "mp3".to_string(),
-                        "--audio-quality".to_string(),
-                        "0".to_string(),
+                        ytdlp_audio_fmt.to_string(),
                     ]);
-                }
-                "m4a" => {
-                    args.extend([
-                        "-x".to_string(),
-                        "--audio-format".to_string(),
-                        "m4a".to_string(),
-                    ]);
-                }
-                "best" => {
-                    if ffmpeg.is_some() {
-                        args.extend([
-                            "-f".to_string(),
-                            "bestvideo+bestaudio/best".to_string(),
-                            "--merge-output-format".to_string(),
-                            "mp4".to_string(),
-                        ]);
-                    } else {
-                        args.extend(["-f".to_string(), "best".to_string()]);
+                    if ext == "mp3" {
+                        args.push("--audio-quality".to_string());
+                        args.push(
+                            bitrate_kbps
+                                .map(|b| format!("{b}K"))
+                                .unwrap_or_else(|| "2".to_string()),
+                        );
                     }
                 }
-                max_h => {
-                    let h = max_h.trim_end_matches('p');
+                MediaFormatSpec::Video { max_height, container } => {
                     if ffmpeg.is_some() {
+                        let sel = format_selector_for_quality(&quality, true);
                         args.extend([
                             "-f".to_string(),
-                            format!(
-                                "bestvideo[height<={h}]+bestaudio/best[height<={h}]/bestvideo+bestaudio/best"
-                            ),
+                            sel,
                             "--merge-output-format".to_string(),
-                            "mp4".to_string(),
+                            container.to_string(),
                         ]);
+                        if container != "mp4" || max_height.is_some() {
+                            args.extend(["--remux-video".to_string(), container.to_string()]);
+                        }
+                    } else if let Some(h) = max_height {
+                        args.extend(["-f".to_string(), format!("best[height<={h}]/best")]);
                     } else {
                         args.extend(["-f".to_string(), "best".to_string()]);
                     }
@@ -2174,9 +3307,18 @@ pub async fn start_media_download(
                 .env("PYTHONIOENCODING", "utf-8:replace");
 
             #[cfg(target_os = "windows")]
-            cmd.creation_flags(CREATE_NO_WINDOW);
+            cmd.creation_flags(BG_SUBPROCESS_FLAGS);
 
+            logger::info(
+                "yt-dlp",
+                Some(&task_id),
+                format!(
+                    "SPAWN attempt {}/3 (ipv4={use_force_ipv4}, impersonate={use_impersonate}, frags={num_threads}, quality={quality})",
+                    attempt + 1
+                ),
+            );
             let Ok(mut child) = cmd.spawn() else {
+                logger::error("yt-dlp", Some(&task_id), "Failed to spawn yt-dlp process");
                 let mut flags = cancel_flags.lock().await;
                 flags.remove(&task_id);
                 let _ = app.emit(
@@ -2196,10 +3338,12 @@ pub async fn start_media_download(
             };
 
             if let Some(pid) = child.id() {
+                logger::debug("yt-dlp", Some(&task_id), format!("yt-dlp started PID={pid}"));
                 let mut map = active_pids.lock().await;
                 map.insert(task_id.clone(), pid);
             }
 
+            let stderr_tid = task_id.clone();
             let stderr_handle = child.stderr.take().map(|stderr| {
                 tokio::spawn(async move {
                     let mut reader = BufReader::new(stderr);
@@ -2213,6 +3357,7 @@ pub async fn start_media_download(
                                 let line = String::from_utf8_lossy(&buf);
                                 let t = line.trim();
                                 if !t.is_empty() {
+                                    logger::warn("yt-dlp", Some(&stderr_tid), format!("stderr: {t}"));
                                     if tail.len() >= 5 {
                                         tail.pop_front();
                                     }
@@ -2232,6 +3377,9 @@ pub async fn start_media_download(
             let mut last_emit_at = Instant::now()
                 .checked_sub(std::time::Duration::from_secs(1))
                 .unwrap_or_else(Instant::now);
+            let mut last_prog_log = Instant::now();
+            let mut last_activity_at = Instant::now();
+            let mut last_stage = String::from("starting extractor / resolving formats");
 
             if let Some(stdout) = child.stdout.take() {
                 // Read raw lines with lossy UTF-8 decoding so any non-UTF-8 byte from yt-dlp
@@ -2240,9 +3388,26 @@ pub async fn start_media_download(
                 let mut buf = Vec::with_capacity(256);
                 loop {
                     buf.clear();
-                    match reader.read_until(b'\n', &mut buf).await {
-                        Ok(0) | Err(_) => break,
-                        Ok(_) => {
+                    let read_res = tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        reader.read_until(b'\n', &mut buf),
+                    )
+                    .await;
+                    match read_res {
+                        Err(_) => {
+                            logger::warn(
+                                "yt-dlp",
+                                Some(&task_id),
+                                format!(
+                                    "WAITING {:.1}s with no output — current phase: {last_stage}",
+                                    last_activity_at.elapsed().as_secs_f64()
+                                ),
+                            );
+                            continue;
+                        }
+                        Ok(Ok(0)) | Ok(Err(_)) => break,
+                        Ok(Ok(_)) => {
+                            last_activity_at = Instant::now();
                             let line = String::from_utf8_lossy(&buf);
                             let trimmed = line.trim_end_matches(['\r', '\n']);
                             if let Some(rest) = trimmed.strip_prefix("TL_PROG|") {
@@ -2265,6 +3430,7 @@ pub async fn start_media_download(
                                         completed_stage_bytes = completed_stage_bytes.saturating_add(stage_downloaded);
                                         stage_total = 0;
                                         stage_downloaded = 0;
+                                        logger::info("yt-dlp", Some(&task_id), "Starting next stream stage (e.g. audio track)");
                                     }
                                     if dl > stage_downloaded {
                                         stage_downloaded = dl;
@@ -2278,8 +3444,33 @@ pub async fn start_media_download(
                                     if est_total > peak_cum_total {
                                         peak_cum_total = est_total;
                                     }
+                                    last_stage = format!(
+                                        "downloading ({}/{})",
+                                        logger::fmt_bytes(cum_dl),
+                                        logger::fmt_bytes(peak_cum_total)
+                                    );
 
-                                    if last_emit_at.elapsed() >= std::time::Duration::from_millis(220) {
+                                    if last_prog_log.elapsed().as_secs() >= 2 {
+                                        last_prog_log = Instant::now();
+                                        let pct = if peak_cum_total > 0 {
+                                            ((cum_dl * 100) / peak_cum_total).min(99)
+                                        } else {
+                                            0
+                                        };
+                                        logger::info(
+                                            "yt-dlp",
+                                            Some(&task_id),
+                                            format!(
+                                                "PROGRESS {}% ({}/{}) @ {}",
+                                                pct,
+                                                logger::fmt_bytes(cum_dl),
+                                                logger::fmt_bytes(peak_cum_total),
+                                                logger::fmt_speed(spd)
+                                            ),
+                                        );
+                                    }
+
+                                    if last_emit_at.elapsed() >= std::time::Duration::from_millis(280) {
                                         last_emit_at = Instant::now();
                                         let pct = if peak_cum_total > 0 {
                                             ((cum_dl * 100) / peak_cum_total).min(99) as u8
@@ -2301,6 +3492,10 @@ pub async fn start_media_download(
                                         );
                                     }
                                 }
+                            } else if !trimmed.trim().is_empty() {
+                                let clean = trimmed.trim();
+                                last_stage = clean.to_string();
+                                logger::debug("yt-dlp", Some(&task_id), clean);
                             }
                         }
                     }
@@ -2321,6 +3516,14 @@ pub async fn start_media_download(
             if succeeded || cancel_flag.load(Ordering::Relaxed) || !is_tls_or_network_reset(&final_stderr) {
                 break;
             }
+            logger::warn(
+                "yt-dlp",
+                Some(&task_id),
+                format!(
+                    "Attempt {}/3 hit network/TLS reset -> retrying with next transport profile...",
+                    attempt + 1
+                ),
+            );
         }
         {
             let mut flags = cancel_flags.lock().await;
@@ -2362,18 +3565,24 @@ pub async fn start_media_download(
                     None
                 };
 
+                let move_t0 = Instant::now();
                 if let Some(src_file) = produced {
                     if let Some(src_ext) = src_file.extension().and_then(|e| e.to_str()) {
                         final_dest_path = target_dir
-                            .join(format!("{clean_title}.{src_ext}"))
+                            .join(format!("{final_stem}.{src_ext}"))
                             .to_string_lossy()
                             .to_string();
                     }
-                    let _ = crate::paths::move_file_to_dest(
+                    if let Err(err) = crate::paths::move_file_to_dest(
                         &src_file,
                         Path::new(&final_dest_path),
                     )
-                    .await;
+                    .await
+                    {
+                        logger::error("yt-dlp", Some(&task_id), format!("MOVE final file failed: {err}"));
+                    }
+                } else {
+                    logger::warn("yt-dlp", Some(&task_id), "yt-dlp exited 0 but no output file was found in temp_dir");
                 }
                 let _ = tokio::fs::remove_dir_all(&temp_dir).await;
 
@@ -2386,6 +3595,17 @@ pub async fn start_media_download(
                 } else {
                     last_total.max(last_downloaded)
                 };
+                logger::ok(
+                    "yt-dlp",
+                    Some(&task_id),
+                    format!(
+                        "DONE size={} move={} total={} saved=\"{}\"",
+                        logger::fmt_bytes(final_size),
+                        logger::fmt_elapsed(move_t0.elapsed()),
+                        logger::fmt_elapsed(media_t0.elapsed()),
+                        final_dest_path
+                    ),
+                );
                 let _ = app.emit(
                     "download://progress",
                     DownloadProgressPayload {
@@ -2407,6 +3627,18 @@ pub async fn start_media_download(
                 } else {
                     clean_ytdlp_error(&final_stderr)
                 };
+                if is_stopped {
+                    logger::info("yt-dlp", Some(&task_id), "PAUSED / STOPPED by user");
+                } else {
+                    logger::error(
+                        "yt-dlp",
+                        Some(&task_id),
+                        format!(
+                            "FAILED title=\"{job_title}\" [+{}]: {err_msg}",
+                            logger::fmt_elapsed(media_t0.elapsed())
+                        ),
+                    );
+                }
                 let _ = app.emit(
                     "download://progress",
                     DownloadProgressPayload {
@@ -2448,6 +3680,22 @@ pub struct ProbedMediaFormats {
 pub async fn probe_media_formats_for_bridge(app: &AppHandle, url: &str) -> Result<ProbedMediaFormats, String> {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err("Invalid URL".to_string());
+    }
+
+    // Fast-reject non-video YouTube browse pages (home, channels, search, feeds) in 0ms
+    let lower_probe = url.to_ascii_lowercase();
+    if lower_probe.contains("youtube.com") {
+        let is_playable_yt = lower_probe.contains("/watch")
+            || lower_probe.contains("/shorts/")
+            || lower_probe.contains("/live/")
+            || lower_probe.contains("/embed/")
+            || lower_probe.contains("list=");
+        if !is_playable_yt {
+            return Ok(ProbedMediaFormats {
+                title: String::new(),
+                formats: Vec::new(),
+            });
+        }
     }
 
     // Fast native HLS .m3u8 master playlist parsing (works even on adult/CDN streams captured by Chrome)
@@ -2498,20 +3746,35 @@ pub async fn probe_media_formats_for_bridge(app: &AppHandle, url: &str) -> Resul
         }
     }
 
-    let ytdlp = resolve_binary(app, "yt-dlp.exe")
-        .or_else(|| resolve_binary(app, "yt-dlp"))
-        .ok_or_else(|| "yt-dlp not available".to_string())?;
-
     let state_opt = app.try_state::<MediaEngineState>();
     let root = if let Some(ref st) = state_opt {
         if let Some(cached) = get_cached_probe(&st.probe_cache, url).await {
             cached
+        } else if st.is_native_enabled() && extract_youtube_video_id(url).is_some() {
+            let vid = extract_youtube_video_id(url).unwrap();
+            if let Ok(val) = st.native_yt.resolve_video_json(&vid).await {
+                put_cached_probe(&st.probe_cache, url, val.clone()).await;
+                val
+            } else {
+                let ytdlp = resolve_binary(app, "yt-dlp.exe")
+                    .or_else(|| resolve_binary(app, "yt-dlp"))
+                    .ok_or_else(|| "yt-dlp not available".to_string())?;
+                let val = run_ytdlp_dump_json(&ytdlp, url, true, 16).await?;
+                put_cached_probe(&st.probe_cache, url, val.clone()).await;
+                val
+            }
         } else {
+            let ytdlp = resolve_binary(app, "yt-dlp.exe")
+                .or_else(|| resolve_binary(app, "yt-dlp"))
+                .ok_or_else(|| "yt-dlp not available".to_string())?;
             let val = run_ytdlp_dump_json(&ytdlp, url, true, 16).await?;
             put_cached_probe(&st.probe_cache, url, val.clone()).await;
             val
         }
     } else {
+        let ytdlp = resolve_binary(app, "yt-dlp.exe")
+            .or_else(|| resolve_binary(app, "yt-dlp"))
+            .ok_or_else(|| "yt-dlp not available".to_string())?;
         run_ytdlp_dump_json(&ytdlp, url, true, 16).await?
     };
 
@@ -2659,4 +3922,189 @@ pub async fn stop_media_download(
         }
     }
     Ok(())
+}
+
+/// Lookahead pre-warmer: resolves upcoming queued playlist URLs into `probe_cache` in the background
+/// (capped at 2 concurrent workers) so the next track starts downloading in 0ms instead of waiting 5-6s.
+#[tauri::command]
+pub async fn prewarm_media_urls(
+    app: AppHandle,
+    state: State<'_, MediaEngineState>,
+    urls: Vec<String>,
+) -> Result<(), String> {
+    let use_native = state.is_native_enabled();
+    let ytdlp_opt = resolve_binary(&app, "yt-dlp.exe").or_else(|| resolve_binary(&app, "yt-dlp"));
+
+    for raw in urls.into_iter().take(3) {
+        let url = raw.trim().to_string();
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            continue;
+        }
+        let lower = url.to_ascii_lowercase();
+        if lower.contains(".m3u8") || lower.contains(".mpd") {
+            continue;
+        }
+        if get_cached_probe(&state.probe_cache, &url).await.is_some() {
+            continue;
+        }
+        let yt_vid = if use_native {
+            extract_youtube_video_id(&url)
+        } else {
+            None
+        };
+        if yt_vid.is_none() && ytdlp_opt.is_none() {
+            continue;
+        }
+        let key = normalize_probe_cache_key(&url);
+        {
+            let mut set = state.prewarming.lock().await;
+            if set.contains(&key) {
+                continue;
+            }
+            set.insert(key.clone());
+        }
+
+        let ytdlp_c = ytdlp_opt.clone();
+        let native_c = state.native_yt.clone();
+        let cache_c = state.probe_cache.clone();
+        let prewarming_c = state.prewarming.clone();
+        let sem_c = state.prewarm_sem.clone();
+
+        tokio::spawn(async move {
+            let _permit = match sem_c.acquire_owned().await {
+                Ok(p) => p,
+                Err(_) => {
+                    prewarming_c.lock().await.remove(&key);
+                    return;
+                }
+            };
+            if get_cached_probe(&cache_c, &url).await.is_none() {
+                let t0 = Instant::now();
+                if let Some(vid) = yt_vid {
+                    logger::debug(
+                        "prewarm",
+                        None,
+                        format!("LOOKAHEAD native pre-resolving {}", logger::short_url(&url)),
+                    );
+                    if let Ok(val) = native_c.resolve_video_json(&vid).await {
+                        put_cached_probe(&cache_c, &url, val).await;
+                        logger::debug(
+                            "prewarm",
+                            None,
+                            format!(
+                                "LOOKAHEAD native cached OK [+{}] {}",
+                                logger::fmt_elapsed(t0.elapsed()),
+                                logger::short_url(&url)
+                            ),
+                        );
+                        prewarming_c.lock().await.remove(&key);
+                        return;
+                    }
+                }
+                if let Some(ref ytdlp_bin) = ytdlp_c {
+                    logger::debug(
+                        "prewarm",
+                        None,
+                        format!("LOOKAHEAD yt-dlp pre-resolving {}", logger::short_url(&url)),
+                    );
+                    if let Ok(val) =
+                        run_ytdlp_dump_json_once(ytdlp_bin, &url, true, true, false, 18).await
+                    {
+                        put_cached_probe(&cache_c, &url, val).await;
+                        logger::debug(
+                            "prewarm",
+                            None,
+                            format!(
+                                "LOOKAHEAD yt-dlp cached OK [+{}] {}",
+                                logger::fmt_elapsed(t0.elapsed()),
+                                logger::short_url(&url)
+                            ),
+                        );
+                    }
+                }
+            }
+            prewarming_c.lock().await.remove(&key);
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_all_audio_and_video_format_specs() {
+        assert_eq!(
+            MediaFormatSpec::parse("mp3"),
+            MediaFormatSpec::Audio { ext: "mp3", bitrate_kbps: None }
+        );
+        assert_eq!(
+            MediaFormatSpec::parse("mp3_320"),
+            MediaFormatSpec::Audio { ext: "mp3", bitrate_kbps: Some(320) }
+        );
+        assert_eq!(
+            MediaFormatSpec::parse("m4a"),
+            MediaFormatSpec::Audio { ext: "m4a", bitrate_kbps: None }
+        );
+        assert_eq!(
+            MediaFormatSpec::parse("flac"),
+            MediaFormatSpec::Audio { ext: "flac", bitrate_kbps: None }
+        );
+        assert_eq!(
+            MediaFormatSpec::parse("wav"),
+            MediaFormatSpec::Audio { ext: "wav", bitrate_kbps: None }
+        );
+        assert_eq!(
+            MediaFormatSpec::parse("opus"),
+            MediaFormatSpec::Audio { ext: "opus", bitrate_kbps: None }
+        );
+        assert_eq!(
+            MediaFormatSpec::parse("ogg"),
+            MediaFormatSpec::Audio { ext: "ogg", bitrate_kbps: None }
+        );
+        assert_eq!(
+            MediaFormatSpec::parse("best"),
+            MediaFormatSpec::Video { max_height: None, container: "mp4" }
+        );
+        assert_eq!(
+            MediaFormatSpec::parse("1080p:mkv"),
+            MediaFormatSpec::Video { max_height: Some(1080), container: "mkv" }
+        );
+        assert_eq!(
+            MediaFormatSpec::parse("720p:webm"),
+            MediaFormatSpec::Video { max_height: Some(720), container: "webm" }
+        );
+    }
+
+    #[test]
+    fn cached_root_picker_selects_audio_only_for_all_audio_formats() {
+        let sample = serde_json::json!({
+            "formats": [
+                { "url": "https://cdn.example/v1080.mp4", "ext": "mp4", "vcodec": "avc1", "acodec": "none", "height": 1080, "tbr": 3500.0, "protocol": "https" },
+                { "url": "https://cdn.example/a128.m4a", "ext": "m4a", "vcodec": "none", "acodec": "mp4a", "tbr": 128.0, "protocol": "https" },
+                { "url": "https://cdn.example/a160.webm", "ext": "webm", "vcodec": "none", "acodec": "opus", "tbr": 160.0, "protocol": "https" }
+            ]
+        });
+        let mp3_streams = pick_direct_streams_from_cached_root(&sample, "mp3", true).unwrap();
+        assert_eq!(mp3_streams.len(), 1);
+        assert_eq!(mp3_streams[0].ext, "m4a");
+
+        let flac_streams = pick_direct_streams_from_cached_root(&sample, "flac", true).unwrap();
+        assert_eq!(flac_streams.len(), 1);
+        assert_eq!(flac_streams[0].ext, "m4a");
+
+        let opus_streams = pick_direct_streams_from_cached_root(&sample, "opus", true).unwrap();
+        assert_eq!(opus_streams.len(), 1);
+        assert_eq!(opus_streams[0].ext, "webm");
+
+        let vid_streams = pick_direct_streams_from_cached_root(&sample, "1080p:mkv", true).unwrap();
+        assert_eq!(vid_streams.len(), 2);
+        assert_eq!(vid_streams[0].ext, "mp4");
+
+        // Regression test: "best" (max_height = None -> u32::MAX) must never overflow on cap_h = max_h.saturating_add(40)
+        let best_streams = pick_direct_streams_from_cached_root(&sample, "best", true).unwrap();
+        assert_eq!(best_streams.len(), 2);
+        assert_eq!(best_streams[0].ext, "mp4");
+    }
 }

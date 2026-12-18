@@ -5273,15 +5273,15 @@ html.dark .tm-swatch.is-filled {
 }
 
 
-/* Inline Table Sparkline + Sci-Fi Telemetry Status */
+/* Inline Table Sparkline + Sci-Fi Telemetry Status (GPU-composited only, zero CPU repaint) */
 @keyframes dl-sci-pulse {
   0%, 100% {
     opacity: 1;
-    box-shadow: 0 0 0 0 rgba(var(--accent-rgb), 0.45);
+    transform: scale(1);
   }
   50% {
-    opacity: 0.45;
-    box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0);
+    opacity: 0.35;
+    transform: scale(0.82);
   }
 }
 
@@ -5300,6 +5300,7 @@ html.dark .tm-swatch.is-filled {
   border-radius: 50%;
   background: var(--accent);
   flex-shrink: 0;
+  will-change: opacity, transform;
   animation: dl-sci-pulse 1.6s ease-in-out infinite;
 }
 

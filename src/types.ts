@@ -46,6 +46,7 @@ export interface AppSettings {
   iconPack: string;
   autoCheckUpdates?: boolean;
   betaUpdates?: boolean;
+  clipboardPlaylistMonitor?: boolean;
 }
 
 export interface IconPackManifest {
@@ -74,6 +75,7 @@ export interface DownloadEngineConfig {
   compactMode: boolean;
   showAnimations: boolean;
   bridgePort: number;
+  mediaEngineMode?: "native" | "ytdlp";
 }
 
 export type CategoryIconId =

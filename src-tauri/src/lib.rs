@@ -3,14 +3,18 @@ mod clipboard;
 mod downloader;
 mod file_icons;
 mod icon_packs;
+mod logger;
 mod media_engine;
+mod native_media;
 mod paths;
 mod plugins;
 mod settings;
+mod transfer_utils;
 mod updater;
 mod window_state;
 
 pub use paths::configure_portable_environment;
+use logger::{get_log_info, log_client_event, open_logs_folder};
 use paths::get_runtime_info;
 use updater::{check_for_updates, consume_post_update_notice, download_and_install_update};
 
@@ -18,7 +22,7 @@ use bridge::{
     get_bridge_browsers, get_extension_paths, set_bridge_browsers, spawn_bridge_server,
     BridgeBrowserState,
 };
-use clipboard::{read_clipboard_text, write_clipboard_text};
+use clipboard::{read_clipboard_text, spawn_playlist_monitor, write_clipboard_text};
 
 use downloader::{
     ensure_category_folders, pause_download, probe_url, start_download, DownloadManagerState,
@@ -26,9 +30,10 @@ use downloader::{
 use file_icons::{get_file_type_icons, FileIconCache};
 use icon_packs::{import_icon_pack, list_icon_packs, remove_icon_pack};
 use media_engine::{
-    check_media_tools, index_media_url, install_ytdlp, start_media_download, stop_media_download,
-    MediaEngineState,
+    check_media_tools, index_media_url, install_ytdlp, prewarm_media_urls, start_media_download,
+    stop_media_download, MediaEngineState,
 };
+use transfer_utils::BandwidthLimiter;
 use plugins::{
     browse_and_install_plugin, index_plugins_from_source, install_indexed_plugins,
     install_plugin_from_json, list_plugins, remove_plugin, toggle_plugin,
@@ -70,7 +75,14 @@ fn get_engine_config(app: AppHandle) -> Option<StoredEngineConfig> {
 }
 
 #[tauri::command]
-fn save_engine_config_cmd(app: AppHandle, config: StoredEngineConfig) -> Result<(), String> {
+fn save_engine_config_cmd(
+    app: AppHandle,
+    limiter: tauri::State<'_, BandwidthLimiter>,
+    media_state: tauri::State<'_, MediaEngineState>,
+    config: StoredEngineConfig,
+) -> Result<(), String> {
+    limiter.set_limit_kbps(config.speed_limit_kbps);
+    media_state.set_native_engine(config.media_engine_mode != "ytdlp");
     save_engine_config(&app, &config)
 }
 
@@ -386,6 +398,7 @@ async fn open_subwindow(
         let is_popup = label == "confirm-download"
             || label == "details"
             || label == "download-complete"
+            || label == "media-picker"
             || label == "update-check";
         if is_popup {
             let _ = existing.set_always_on_top(true);
@@ -426,6 +439,10 @@ async fn open_subwindow(
         .min_inner_size(min_width, min_height)
         .resizable(resizable)
         .decorations(false)
+        .devtools(false)
+        .browser_accelerator_keys(false)
+        .zoom_hotkeys_enabled(false)
+        .general_autofill_enabled(false)
         .background_color(theme_window_background(&app))
         .visible(false);
 
@@ -441,13 +458,16 @@ async fn open_subwindow(
 
     // SubWindowShell calls `reveal_current_window` once React finishes mounting DOM + theme styles
     // so subwindows never flash an empty white WebView2 screen before content renders.
-    // Safety net ensures the window still appears if initial script evaluation stalls.
-    let fallback_win = win.clone();
+    // Re-lookup by label (instead of holding a stale HWND handle) so we never PostMessage a closed window.
+    let fallback_app = app.clone();
+    let fallback_label = label.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
-        if !fallback_win.is_visible().unwrap_or(true) {
-            let _ = fallback_win.show();
-            let _ = fallback_win.set_focus();
+        if let Some(w) = fallback_app.get_webview_window(&fallback_label) {
+            if !w.is_visible().unwrap_or(true) {
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
         }
     });
 
@@ -483,6 +503,7 @@ fn reveal_current_window(app: AppHandle, win: tauri::WebviewWindow) {
     let is_popup = label == "confirm-download"
         || label == "details"
         || label == "download-complete"
+        || label == "media-picker"
         || label == "update-check";
     if is_popup {
         let _ = win.set_always_on_top(true);
@@ -500,10 +521,13 @@ fn reveal_current_window(app: AppHandle, win: tauri::WebviewWindow) {
         }
     }
     if is_popup {
-        let w = win.clone();
+        let app_c = app.clone();
+        let label_c = label.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(220)).await;
-            let _ = w.set_always_on_top(false);
+            if let Some(w) = app_c.get_webview_window(&label_c) {
+                let _ = w.set_always_on_top(false);
+            }
         });
     }
 }
@@ -734,6 +758,7 @@ fn show_entry_context_menu(
 
 #[tauri::command]
 fn exit_application(app: AppHandle) {
+    logger::info("app", None, "Application exit requested");
     if let Some(flag) = app.try_state::<window_state::AppExitingFlag>() {
         flag.mark_exiting();
     }
@@ -755,6 +780,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(DownloadManagerState::new())
         .manage(MediaEngineState::new())
+        .manage(BandwidthLimiter::new(0))
         .manage(FileIconCache::new())
         .manage(window_state::AppExitingFlag::new())
         .on_window_event(window_state::handle_window_event)
@@ -798,6 +824,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            logger::init(app.handle());
             app.manage(window_state::WindowStateStore::load(app.handle()));
             app.manage(BridgeBrowserState::load(app.handle()));
             let cfg = load_settings(app.handle());
@@ -810,8 +837,17 @@ pub fn run() {
                 ensure_category_folders(&dl_dir.join("ThreadLink"));
             }
             let engine_cfg = load_engine_config(app.handle());
+            if let Some(ref cfg) = engine_cfg {
+                if let Some(lim) = app.try_state::<BandwidthLimiter>() {
+                    lim.set_limit_kbps(cfg.speed_limit_kbps);
+                }
+                if let Some(ms) = app.try_state::<MediaEngineState>() {
+                    ms.set_native_engine(cfg.media_engine_mode != "ytdlp");
+                }
+            }
             let bridge_port = engine_cfg.map(|c| c.bridge_port).unwrap_or(47321);
             spawn_bridge_server(app.handle().clone(), bridge_port);
+            spawn_playlist_monitor(app.handle().clone());
 
             // System Tray icon ("Show hidden icons") so closing the main window keeps downloads
             // and browser capture running silently in the background.
@@ -904,9 +940,13 @@ pub fn run() {
             check_media_tools,
             install_ytdlp,
             index_media_url,
+            prewarm_media_urls,
             start_media_download,
             stop_media_download,
             get_runtime_info,
+            get_log_info,
+            open_logs_folder,
+            log_client_event,
             check_for_updates,
             consume_post_update_notice,
             download_and_install_update,

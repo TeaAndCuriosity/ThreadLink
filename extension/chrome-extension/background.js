@@ -232,12 +232,42 @@ chrome.action.onClicked.addListener(async () => {
   await updateBadge();
 });
 
+function isCollectionMediaUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname;
+    if (host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be") {
+      if (u.searchParams.has("list")) return true;
+      if (/^\/(@[^/]+|channel\/[^/]+|c\/[^/]+|user\/[^/]+|playlist)/i.test(path)) return true;
+    }
+    if ((host === "soundcloud.com" || host.endsWith(".soundcloud.com")) && /\/sets\//i.test(path)) {
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
 function setupContextMenus() {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: "tl-download-link",
       title: "Download with ThreadLink",
       contexts: ["link", "image", "video", "audio"]
+    });
+    chrome.contextMenus.create({
+      id: "tl-download-playlist-page",
+      title: "Download Playlist / Channel with ThreadLink",
+      contexts: ["page"],
+      documentUrlPatterns: [
+        "*://*.youtube.com/playlist*",
+        "*://*.youtube.com/watch*list=*",
+        "*://*.youtube.com/@*",
+        "*://*.youtube.com/channel/*",
+        "*://*.youtube.com/c/*",
+        "*://*.youtube.com/user/*",
+        "*://*.soundcloud.com/*/sets/*"
+      ]
     });
     chrome.contextMenus.create({
       id: "tl-grab-page-links",
@@ -686,10 +716,28 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     try {
       await sendToThreadLink({
         url,
-        referrer: info.pageUrl || tab?.url
+        referrer: info.pageUrl || tab?.url,
+        mode: isCollectionMediaUrl(url) ? "media_index" : undefined
       });
     } catch {
       chrome.downloads.download({ url });
+    }
+    return;
+  }
+
+  if (info.menuItemId === "tl-download-playlist-page") {
+    const pageUrl = info.pageUrl || tab?.url;
+    if (!pageUrl || (!pageUrl.startsWith("http://") && !pageUrl.startsWith("https://"))) return;
+    try {
+      await sendToThreadLink({
+        url: pageUrl,
+        title: tab?.title,
+        isMedia: true,
+        referrer: pageUrl,
+        mode: "media_index"
+      });
+    } catch {
+      // Desktop app offline
     }
     return;
   }
@@ -826,6 +874,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
       } catch {
         sendResponse({ ok: false });
+      }
+    })();
+    return true;
+  }
+
+  if (msg?.type === "openMediaIndexFromOverlay" && msg.url) {
+    (async () => {
+      try {
+        await sendToThreadLink({
+          url: msg.url,
+          title: msg.title || undefined,
+          isMedia: true,
+          referrer: sender.tab?.url,
+          mode: "media_index"
+        });
+        sendResponse({ ok: true });
+      } catch {
+        sendResponse({ ok: false, error: "Open ThreadLink desktop app first" });
       }
     })();
     return true;

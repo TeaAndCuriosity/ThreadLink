@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
     Arc,
 };
 use std::time::Instant;
@@ -11,6 +11,14 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::fs::OpenOptions;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
+
+use crate::logger;
+use crate::transfer_utils::{maybe_extract_archive, verify_downloaded_file, BandwidthLimiter};
+
+const SEG_WAITING_HTTP: u8 = 0;
+const SEG_STREAMING: u8 = 1;
+const SEG_DONE: u8 = 2;
+const SEG_FAILED: u8 = 3;
 
 pub struct DownloadManagerState {
     pub client: reqwest::Client,
@@ -21,6 +29,9 @@ impl DownloadManagerState {
     pub fn new() -> Self {
         let client = reqwest::Client::builder()
             .user_agent("ThreadLink/0.1.0 (Windows; Multi-Threaded Downloader)")
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .tcp_nodelay(true)
+            .pool_max_idle_per_host(24)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
@@ -51,6 +62,10 @@ pub struct StartDownloadRequest {
     pub threads: u8,
     pub organize_by_category: bool,
     pub skip_existing_files: bool,
+    #[serde(default)]
+    pub auto_verify_checksum: bool,
+    #[serde(default)]
+    pub auto_extract_archives: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -274,12 +289,23 @@ pub async fn probe_url(
         return Err("URL must start with http:// or https://".to_string());
     }
 
+    let probe_started = Instant::now();
+    logger::debug("probe", None, format!("HEAD {}", logger::short_url(&url)));
+
     let resp = state
         .client
         .head(&url)
         .send()
         .await
-        .map_err(|e| format!("Failed to reach URL: {e}"))?;
+        .map_err(|e| {
+            let msg = format!("Failed to reach URL: {e}");
+            logger::warn(
+                "probe",
+                None,
+                format!("HEAD failed ({}) [+{}]", e, logger::fmt_elapsed(probe_started.elapsed())),
+            );
+            msg
+        })?;
 
     let mut total_bytes = resp
         .headers()
@@ -357,6 +383,20 @@ pub async fn probe_url(
         }
     }
 
+    logger::info(
+        "probe",
+        None,
+        format!(
+            "Resolved file=\"{}\" size={} ranges={} mime={} cat={} [+{}]",
+            file_name,
+            logger::fmt_bytes(total_bytes),
+            supports_ranges,
+            mime_type,
+            category,
+            logger::fmt_elapsed(probe_started.elapsed())
+        ),
+    );
+
     Ok(UrlProbeResult {
         url,
         file_name,
@@ -371,6 +411,7 @@ pub async fn probe_url(
 pub async fn start_download(
     app: AppHandle,
     state: State<'_, DownloadManagerState>,
+    limiter: State<'_, BandwidthLimiter>,
     req: StartDownloadRequest,
 ) -> Result<String, String> {
     let resolved_dir = if req.download_dir.starts_with("~/") || req.download_dir == "~" {
@@ -422,24 +463,38 @@ pub async fn start_download(
     let cancel_flag = Arc::new(AtomicBool::new(false));
     {
         let mut map = state.active_flags.lock().await;
+        if map.contains_key(&req.task_id) {
+            logger::warn(
+                "download",
+                Some(&req.task_id),
+                "Duplicate start_download ignored (task already running)",
+            );
+            return Ok(save_path_str);
+        }
         map.insert(req.task_id.clone(), cancel_flag.clone());
     }
 
     let client = state.client.clone();
     let active_flags = state.active_flags.clone();
+    let bw_limiter = limiter.inner().clone();
     let task_id = req.task_id.clone();
     let url = req.url.clone();
     let threads = req.threads.clamp(1, 24);
+    let auto_verify = req.auto_verify_checksum;
+    let auto_extract = req.auto_extract_archives;
     let save_path_ret = save_path_str.clone();
 
     tokio::spawn(async move {
         let result = run_download_job(
             app.clone(),
             client,
+            bw_limiter,
             task_id.clone(),
             url,
             target_path,
             threads,
+            auto_verify,
+            auto_extract,
             cancel_flag.clone(),
         )
         .await;
@@ -451,8 +506,10 @@ pub async fn start_download(
 
         if let Err(err_msg) = result {
             let status = if cancel_flag.load(Ordering::Relaxed) {
+                logger::info("download", Some(&task_id), "PAUSED by user");
                 "paused"
             } else {
+                logger::error("download", Some(&task_id), format!("FAILED: {err_msg}"));
                 "failed"
             };
             let _ = app.emit(
@@ -481,16 +538,36 @@ pub async fn start_download(
 async fn run_download_job(
     app: AppHandle,
     client: reqwest::Client,
+    limiter: BandwidthLimiter,
     task_id: String,
     url: String,
     target_path: PathBuf,
     threads: u8,
+    auto_verify: bool,
+    auto_extract: bool,
     cancel_flag: Arc<AtomicBool>,
 ) -> Result<(), String> {
     let save_path_str = target_path.to_string_lossy().to_string();
+    let job_started = Instant::now();
+    logger::info(
+        "download",
+        Some(&task_id),
+        format!(
+            "START threads={} file=\"{}\" url={}",
+            threads,
+            target_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&save_path_str),
+            logger::short_url(&url)
+        ),
+    );
 
     // Probe server for content length & range support
+    let probe_t0 = Instant::now();
+    logger::debug("download", Some(&task_id), "WAITING for HTTP HEAD probe...");
     let head_resp = client.head(&url).send().await.ok();
+    let head_status = head_resp.as_ref().map(|r| r.status().as_u16()).unwrap_or(0);
     let mut total_bytes = head_resp
         .as_ref()
         .and_then(|r| r.headers().get(CONTENT_LENGTH))
@@ -503,10 +580,30 @@ async fn run_download_job(
         .and_then(|v| v.to_str().ok())
         .map(|s| s.eq_ignore_ascii_case("bytes"))
         .unwrap_or(false);
+    let mut content_md5 = head_resp
+        .as_ref()
+        .and_then(|r| r.headers().get("content-md5"))
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string());
 
     // Fallback Range probe for CDNs/servers that omit Accept-Ranges or Content-Length on HEAD
     if !supports_ranges || total_bytes == 0 {
+        logger::debug(
+            "download",
+            Some(&task_id),
+            format!(
+                "HEAD status={head_status} size={} ranges={supports_ranges} -> WAITING for Range bytes=0-0 fallback...",
+                logger::fmt_bytes(total_bytes)
+            ),
+        );
         if let Ok(range_resp) = client.get(&url).header(RANGE, "bytes=0-0").send().await {
+            if content_md5.is_none() {
+                content_md5 = range_resp
+                    .headers()
+                    .get("content-md5")
+                    .and_then(|v| v.to_str().ok())
+                    .map(|s| s.trim().to_string());
+            }
             if range_resp.status().as_u16() == 206 {
                 supports_ranges = true;
                 if total_bytes == 0 {
@@ -524,15 +621,38 @@ async fn run_download_job(
         }
     }
 
+    logger::info(
+        "download",
+        Some(&task_id),
+        format!(
+            "PROBE ready: size={} ranges={} [+{}]",
+            logger::fmt_bytes(total_bytes),
+            supports_ranges,
+            logger::fmt_elapsed(probe_t0.elapsed())
+        ),
+    );
+
     let temp_dir = crate::paths::task_temp_dir(&app, &task_id);
 
     // Use multi-threaded segmented download into temp_dir when ranges are supported and file >= 512 KB
     if supports_ranges && total_bytes >= 512 * 1024 && threads > 1 {
         let num_threads = threads as usize;
+        logger::info(
+            "download",
+            Some(&task_id),
+            format!(
+                "MODE multi-threaded ({}x connections, seg~={})",
+                num_threads,
+                logger::fmt_bytes(total_bytes / num_threads as u64)
+            ),
+        );
         let segment_size = total_bytes / num_threads as u64;
         let downloaded_total = Arc::new(AtomicU64::new(0));
         let segment_done: Vec<Arc<AtomicU64>> = (0..num_threads)
             .map(|_| Arc::new(AtomicU64::new(0)))
+            .collect();
+        let segment_state: Vec<Arc<AtomicU8>> = (0..num_threads)
+            .map(|_| Arc::new(AtomicU8::new(SEG_WAITING_HTTP)))
             .collect();
         let mut segment_lengths = Vec::with_capacity(num_threads);
         let mut part_paths = Vec::with_capacity(num_threads);
@@ -552,28 +672,40 @@ async fn run_download_job(
             part_paths.push(p.clone());
 
             let c = client.clone();
+            let lim = limiter.clone();
             let u = url.clone();
             let flag = cancel_flag.clone();
             let total_acc = downloaded_total.clone();
             let seg_acc = segment_done[i].clone();
+            let seg_st = segment_state[i].clone();
+            let tid_c = task_id.clone();
 
             handles.push(tokio::spawn(async move {
-                download_segment(c, u, p, start, end, flag, total_acc, seg_acc).await
+                download_segment(c, lim, u, p, start, end, flag, total_acc, seg_acc, seg_st, tid_c, i).await
             }));
         }
 
         let started = Instant::now();
         let mut last_bytes = 0u64;
         let mut last_tick = Instant::now();
+        let mut last_progress_log = Instant::now();
+        let mut last_nonzero_at = Instant::now();
+        let mut last_stall_log = Instant::now()
+            .checked_sub(std::time::Duration::from_secs(10))
+            .unwrap_or_else(Instant::now);
 
         loop {
-            tokio::time::sleep(std::time::Duration::from_millis(160)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             let done_now = downloaded_total.load(Ordering::Relaxed);
             let elapsed = last_tick.elapsed().as_secs_f64().max(0.05);
             let delta = done_now.saturating_sub(last_bytes);
             let speed_bps = (delta as f64 / elapsed) as u64;
             last_bytes = done_now;
             last_tick = Instant::now();
+
+            if delta > 0 {
+                last_nonzero_at = Instant::now();
+            }
 
             let seg_pcts: Vec<u8> = segment_done
                 .iter()
@@ -590,6 +722,60 @@ async fn run_download_job(
             let all_finished = handles.iter().all(|h| h.is_finished());
             if cancel_flag.load(Ordering::Relaxed) {
                 return Err("Paused".to_string());
+            }
+
+            let stall_secs = last_nonzero_at.elapsed().as_secs_f64();
+            if !all_finished && stall_secs >= 3.0 && last_stall_log.elapsed().as_secs() >= 3 {
+                last_stall_log = Instant::now();
+                let waiting: Vec<String> = segment_state
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(idx, st)| {
+                        let s = st.load(Ordering::Relaxed);
+                        if s == SEG_DONE {
+                            return None;
+                        }
+                        let st_label = match s {
+                            SEG_WAITING_HTTP => "waiting HTTP",
+                            SEG_STREAMING => "streaming",
+                            SEG_FAILED => "failed",
+                            _ => "busy",
+                        };
+                        Some(format!("seg#{idx}({}% {st_label})", seg_pcts[idx]))
+                    })
+                    .collect();
+                logger::warn(
+                    "download",
+                    Some(&task_id),
+                    format!(
+                        "STALLED {:.1}s (0 B/s) — waiting on: {}",
+                        stall_secs,
+                        if waiting.is_empty() {
+                            "worker cleanup".to_string()
+                        } else {
+                            waiting.join(", ")
+                        }
+                    ),
+                );
+            } else if last_progress_log.elapsed().as_secs() >= 2 && !all_finished {
+                last_progress_log = Instant::now();
+                let pct = if total_bytes > 0 {
+                    ((done_now * 100) / total_bytes).min(100)
+                } else {
+                    0
+                };
+                logger::info(
+                    "download",
+                    Some(&task_id),
+                    format!(
+                        "PROGRESS {}% ({}/{}) @ {} | segs={:?}",
+                        pct,
+                        logger::fmt_bytes(done_now),
+                        logger::fmt_bytes(total_bytes),
+                        logger::fmt_speed(speed_bps),
+                        seg_pcts
+                    ),
+                );
             }
 
             let _ = app.emit(
@@ -618,6 +804,12 @@ async fn run_download_job(
         }
 
         // Assemble completed segments directly to destination path and clean temp_dir
+        let assemble_t0 = Instant::now();
+        logger::info(
+            "download",
+            Some(&task_id),
+            format!("ASSEMBLE combining {} parts -> \"{}\"", part_paths.len(), save_path_str),
+        );
         if let Some(parent) = target_path.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
@@ -658,8 +850,28 @@ async fn run_download_job(
         }
         let _ = tokio::fs::remove_dir_all(&temp_dir).await;
 
+        if auto_verify {
+            verify_downloaded_file(&task_id, &target_path, total_bytes, content_md5.as_deref())
+                .await?;
+        }
+        if auto_extract {
+            let _ = maybe_extract_archive(&task_id, &target_path).await;
+        }
+
         let avg_speed =
             (total_bytes as f64 / started.elapsed().as_secs_f64().max(0.1)) as u64;
+        logger::ok(
+            "download",
+            Some(&task_id),
+            format!(
+                "DONE size={} avg={} assemble={} total={} saved=\"{}\"",
+                logger::fmt_bytes(total_bytes),
+                logger::fmt_speed(avg_speed),
+                logger::fmt_elapsed(assemble_t0.elapsed()),
+                logger::fmt_elapsed(job_started.elapsed()),
+                save_path_str
+            ),
+        );
         let _ = app.emit(
             "download://progress",
             DownloadProgressPayload {
@@ -677,6 +889,14 @@ async fn run_download_job(
     }
 
     // Single-stream fallback inside temp_dir (supports resume when server supports Range)
+    logger::info(
+        "download",
+        Some(&task_id),
+        format!(
+            "MODE single-stream (reason: ranges={supports_ranges}, size={}, threads={threads})",
+            logger::fmt_bytes(total_bytes)
+        ),
+    );
     let stream_part = temp_dir.join("stream.part");
     let existing_single = tokio::fs::metadata(&stream_part)
         .await
@@ -688,12 +908,20 @@ async fn run_download_job(
         req_builder = req_builder.header(RANGE, format!("bytes={existing_single}-"));
     }
 
+    logger::debug("download", Some(&task_id), "WAITING for single-stream HTTP GET...");
     let mut resp = req_builder
         .send()
         .await
         .map_err(|e| format!("Request failed: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("Server returned HTTP {}", resp.status()));
+    }
+    if content_md5.is_none() {
+        content_md5 = resp
+            .headers()
+            .get("content-md5")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim().to_string());
     }
 
     let is_resumed_206 = resp.status().as_u16() == 206 && existing_single > 0;
@@ -727,6 +955,7 @@ async fn run_download_job(
 
     let mut downloaded = if is_resumed_206 { existing_single } else { 0u64 };
     let mut last_emit = Instant::now();
+    let mut last_log = Instant::now();
     let mut last_bytes = downloaded;
 
     while let Some(chunk) = resp
@@ -741,8 +970,9 @@ async fn run_download_job(
             .await
             .map_err(|e| format!("Disk write error: {e}"))?;
         downloaded += chunk.len() as u64;
+        limiter.consume(chunk.len()).await;
 
-        if last_emit.elapsed().as_millis() >= 160 {
+        if last_emit.elapsed().as_millis() >= 250 {
             let elapsed = last_emit.elapsed().as_secs_f64().max(0.05);
             let speed_bps = ((downloaded.saturating_sub(last_bytes)) as f64 / elapsed) as u64;
             let pct = if total_bytes > 0 {
@@ -750,6 +980,20 @@ async fn run_download_job(
             } else {
                 0
             };
+            if last_log.elapsed().as_secs() >= 2 {
+                last_log = Instant::now();
+                logger::info(
+                    "download",
+                    Some(&task_id),
+                    format!(
+                        "PROGRESS {}% ({}/{}) @ {} (single-stream)",
+                        pct,
+                        logger::fmt_bytes(downloaded),
+                        logger::fmt_bytes(total_bytes),
+                        logger::fmt_speed(speed_bps)
+                    ),
+                );
+            }
             let _ = app.emit(
                 "download://progress",
                 DownloadProgressPayload {
@@ -773,10 +1017,29 @@ async fn run_download_job(
         .map_err(|e| format!("Flush error: {e}"))?;
     drop(file);
 
+    let move_t0 = Instant::now();
     crate::paths::move_file_to_dest(&stream_part, &target_path).await?;
     let _ = tokio::fs::remove_dir_all(&temp_dir).await;
 
+    if auto_verify {
+        verify_downloaded_file(&task_id, &target_path, total_bytes, content_md5.as_deref()).await?;
+    }
+    if auto_extract {
+        let _ = maybe_extract_archive(&task_id, &target_path).await;
+    }
+
     let final_total = total_bytes.max(downloaded);
+    logger::ok(
+        "download",
+        Some(&task_id),
+        format!(
+            "DONE (single-stream) size={} move={} total={} saved=\"{}\"",
+            logger::fmt_bytes(final_total),
+            logger::fmt_elapsed(move_t0.elapsed()),
+            logger::fmt_elapsed(job_started.elapsed()),
+            save_path_str
+        ),
+    );
     let _ = app.emit(
         "download://progress",
         DownloadProgressPayload {
@@ -796,6 +1059,7 @@ async fn run_download_job(
 
 async fn download_segment(
     client: reqwest::Client,
+    limiter: BandwidthLimiter,
     url: String,
     part_path: PathBuf,
     start: u64,
@@ -803,36 +1067,28 @@ async fn download_segment(
     cancel_flag: Arc<AtomicBool>,
     total_acc: Arc<AtomicU64>,
     seg_acc: Arc<AtomicU64>,
+    seg_state: Arc<AtomicU8>,
+    task_id: String,
+    seg_idx: usize,
 ) -> Result<(), String> {
+    let seg_t0 = Instant::now();
     let expected_len = end.saturating_sub(start) + 1;
-    let existing_len = tokio::fs::metadata(&part_path)
+    let mut written = tokio::fs::metadata(&part_path)
         .await
         .map(|m| m.len())
         .unwrap_or(0)
         .min(expected_len);
 
-    if existing_len > 0 {
-        total_acc.fetch_add(existing_len, Ordering::Relaxed);
-        seg_acc.fetch_add(existing_len, Ordering::Relaxed);
+    if written > 0 {
+        total_acc.fetch_add(written, Ordering::Relaxed);
+        seg_acc.fetch_add(written, Ordering::Relaxed);
     }
-    if existing_len >= expected_len {
+    if written >= expected_len {
+        seg_state.store(SEG_DONE, Ordering::Relaxed);
         return Ok(());
     }
 
-    let resume_start = start + existing_len;
-    let range_header = format!("bytes={resume_start}-{end}");
-    let mut resp = client
-        .get(&url)
-        .header(RANGE, range_header)
-        .send()
-        .await
-        .map_err(|e| format!("Segment request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("Segment HTTP {}", resp.status()));
-    }
-
-    let mut file = if existing_len > 0 {
+    let mut file = if written > 0 {
         OpenOptions::new()
             .create(true)
             .write(true)
@@ -850,31 +1106,114 @@ async fn download_segment(
             .map_err(|e| format!("Segment file create failed: {e}"))?
     };
 
-    let mut written = existing_len;
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|e| format!("Segment stream error: {e}"))?
-    {
+    let mut attempt = 0u8;
+    while written < expected_len {
         if cancel_flag.load(Ordering::Relaxed) {
             return Err("Paused".to_string());
         }
-        let remaining = expected_len.saturating_sub(written);
-        if remaining == 0 {
-            break;
+        seg_state.store(SEG_WAITING_HTTP, Ordering::Relaxed);
+        let resume_start = start + written;
+        let range_header = format!("bytes={resume_start}-{end}");
+        let req_res = client.get(&url).header(RANGE, range_header).send().await;
+
+        match req_res {
+            Ok(mut resp) if resp.status().is_success() || resp.status().as_u16() == 206 => {
+                seg_state.store(SEG_STREAMING, Ordering::Relaxed);
+                let mut stream_err: Option<String> = None;
+                while let Some(chunk_res) = resp.chunk().await.transpose() {
+                    if cancel_flag.load(Ordering::Relaxed) {
+                        return Err("Paused".to_string());
+                    }
+                    match chunk_res {
+                        Ok(chunk) => {
+                            let remaining = expected_len.saturating_sub(written);
+                            if remaining == 0 {
+                                break;
+                            }
+                            let take = (chunk.len() as u64).min(remaining) as usize;
+                            file.write_all(&chunk[..take])
+                                .await
+                                .map_err(|e| format!("Segment write failed: {e}"))?;
+                            written += take as u64;
+                            total_acc.fetch_add(take as u64, Ordering::Relaxed);
+                            seg_acc.fetch_add(take as u64, Ordering::Relaxed);
+                            limiter.consume(take).await;
+                        }
+                        Err(e) => {
+                            stream_err = Some(e.to_string());
+                            break;
+                        }
+                    }
+                }
+                if written >= expected_len {
+                    break;
+                }
+                attempt += 1;
+                logger::warn(
+                    "download",
+                    Some(&task_id),
+                    format!(
+                        "seg#{seg_idx} incomplete ({}/{}), retrying ({attempt}/3): {}",
+                        logger::fmt_bytes(written),
+                        logger::fmt_bytes(expected_len),
+                        stream_err.as_deref().unwrap_or("short read")
+                    ),
+                );
+                if attempt >= 3 {
+                    seg_state.store(SEG_FAILED, Ordering::Relaxed);
+                    return Err(stream_err.unwrap_or_else(|| "Incomplete segment read".to_string()));
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(250 * attempt as u64)).await;
+            }
+            Ok(resp) => {
+                let st = resp.status();
+                let code = st.as_u16();
+                if matches!(code, 401 | 403 | 404 | 410) {
+                    seg_state.store(SEG_FAILED, Ordering::Relaxed);
+                    logger::warn("download", Some(&task_id), format!("seg#{seg_idx} returned HTTP {st}"));
+                    return Err(format!("Segment HTTP {st}"));
+                }
+                attempt += 1;
+                logger::warn(
+                    "download",
+                    Some(&task_id),
+                    format!("seg#{seg_idx} returned HTTP {st} (attempt {attempt}/3)"),
+                );
+                if attempt >= 3 {
+                    seg_state.store(SEG_FAILED, Ordering::Relaxed);
+                    return Err(format!("Segment HTTP {st}"));
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(300 * attempt as u64)).await;
+            }
+            Err(e) => {
+                attempt += 1;
+                logger::warn(
+                    "download",
+                    Some(&task_id),
+                    format!("seg#{seg_idx} HTTP error (attempt {attempt}/3): {e}"),
+                );
+                if attempt >= 3 {
+                    seg_state.store(SEG_FAILED, Ordering::Relaxed);
+                    return Err(format!("Segment request failed: {e}"));
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(300 * attempt as u64)).await;
+            }
         }
-        let take = (chunk.len() as u64).min(remaining) as usize;
-        file.write_all(&chunk[..take])
-            .await
-            .map_err(|e| format!("Segment write failed: {e}"))?;
-        written += take as u64;
-        total_acc.fetch_add(take as u64, Ordering::Relaxed);
-        seg_acc.fetch_add(take as u64, Ordering::Relaxed);
     }
 
     file.flush()
         .await
         .map_err(|e| format!("Segment flush failed: {e}"))?;
+    seg_state.store(SEG_DONE, Ordering::Relaxed);
+    logger::debug(
+        "download",
+        Some(&task_id),
+        format!(
+            "seg#{seg_idx} finished {} [+{}]",
+            logger::fmt_bytes(written),
+            logger::fmt_elapsed(seg_t0.elapsed())
+        ),
+    );
     Ok(())
 }
 

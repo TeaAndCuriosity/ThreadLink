@@ -2,8 +2,8 @@ import type { CategoryDef, DownloadEngineConfig, NavItemMeta } from "../types";
 
 export const APP_CONFIG = {
   brandName: "Thread Link",
-  version: "0.1.0-beta.4",
-  versionLabel: "0.1.0-beta.4",
+  version: "0.1.0-beta.5",
+  versionLabel: "0.1.0-beta.5",
   tagline: "Smart Multi-Threaded Download Manager — Windows & Browser Extensions",
   githubRepoUrl: "https://github.com/TeaAndCuriosity/ThreadLink",
   msStoreUrl: "https://apps.microsoft.com/detail/9PFF8G3PQ4C0",
@@ -23,6 +23,7 @@ export const DEFAULT_ENGINE_CONFIG: DownloadEngineConfig = {
   compactMode: false,
   showAnimations: true,
   bridgePort: 47321,
+  mediaEngineMode: "native",
 };
 
 export const NAV_ITEMS: NavItemMeta[] = [
