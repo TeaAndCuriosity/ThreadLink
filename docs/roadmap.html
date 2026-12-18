@@ -3,49 +3,59 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Progress &amp; Milestones — ThreadLink</title>
+    <title>Roadmap &amp; Milestones — ThreadLink</title>
     <link rel="icon" type="image/svg+xml" href="icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <nav class="site-nav">
       <div class="nav-inner">
         <a class="brand" href="index.html">
-          <img src="icon.svg" alt="" width="22" height="22" />
+          <img src="icon.svg" alt="" width="24" height="24" />
           <span>ThreadLink</span>
         </a>
         <div class="nav-links">
           <a href="index.html">Overview</a>
-          <a href="roadmap.html">Progress</a>
-          <a href="plugins.html">Plugins &amp; SDK</a>
+          <a href="roadmap.html">Roadmap</a>
+          <a href="plugins.html">Plugins</a>
           <a href="privacy.html">Privacy</a>
           <a href="support.html">Support</a>
+          <a class="nav-cta" href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Setup.exe">Download</a>
         </div>
       </div>
     </nav>
 
-    <main>
-      <header class="hero">
+    <main class="narrow">
+      <header class="hero-split">
         <div>
-          <h1>Progress &amp; Milestones</h1>
+          <div class="eyebrow" style="margin-bottom: 12px;">
+            <span class="eyebrow-dot" aria-hidden="true"></span>
+            <span data-live-version>v0.1.0-beta.5</span>
+            <span class="eyebrow-sep">/</span>
+            <span>Milestones</span>
+          </div>
+          <h1>Roadmap &amp; Progress</h1>
           <p class="subtitle">
-            Tracking implemented modules and planned extensions across desktop and browser tools.
+            Implemented modules and upcoming capabilities across the Rust engine, desktop UI, and browser extensions.
           </p>
+        </div>
+        <div class="actions">
+          <a class="btn btn-sm" href="https://github.com/TeaAndCuriosity/ThreadLink/releases">View Releases</a>
         </div>
       </header>
 
-      <section>
+      <section class="compact">
         <div class="filter-bar">
-          <button type="button" class="btn filter-btn is-active" data-filter="all">All</button>
-          <button type="button" class="btn filter-btn" data-filter="done">Done</button>
-          <button type="button" class="btn filter-btn" data-filter="next">Next</button>
-          <button type="button" class="btn filter-btn" data-filter="planned">Planned</button>
+          <button type="button" class="btn btn-sm filter-btn is-active" data-filter="all">All</button>
+          <button type="button" class="btn btn-sm filter-btn" data-filter="done">Done</button>
+          <button type="button" class="btn btn-sm filter-btn" data-filter="next">Next</button>
+          <button type="button" class="btn btn-sm filter-btn" data-filter="planned">Planned</button>
         </div>
 
-        <div class="card">
+        <div class="card" style="padding: 8px 18px;">
           <table class="milestone-table">
             <thead>
               <tr>
@@ -56,44 +66,59 @@
             </thead>
             <tbody>
               <tr data-status="done">
-                <td>Parallel HTTP Range download engine (4x-16x)</td>
+                <td>Parallel HTTP Range download engine (4x&ndash;16x) with live token-bucket speed limit</td>
                 <td>Core Engine</td>
-                <td><span class="badge">[DONE]</span></td>
+                <td><span class="badge badge-done">DONE</span></td>
               </tr>
               <tr data-status="done">
-                <td>Native Windows shell icons, clipboard, and folder selection</td>
-                <td>Windows Shell</td>
-                <td><span class="badge">[DONE]</span></td>
+                <td>Pure-Rust ThreadLink Native YouTube video &amp; playlist engine with automatic fallback</td>
+                <td>Media Engine</td>
+                <td><span class="badge badge-done">DONE</span></td>
               </tr>
               <tr data-status="done">
-                <td>Inline table sparklines, Check All, and Live Transfer telemetry</td>
+                <td>Full audio &amp; video formats (MP4, MKV, WEBM, M4A, MP3, OPUS, FLAC, WAV, OGG)</td>
+                <td>Media Engine</td>
+                <td><span class="badge badge-done">DONE</span></td>
+              </tr>
+              <tr data-status="done">
+                <td>Chrome, Edge &amp; Firefox v0.2.2 extensions with 1-click Video, Playlist &amp; Channel buttons</td>
+                <td>Extensions</td>
+                <td><span class="badge badge-done">DONE</span></td>
+              </tr>
+              <tr data-status="done">
+                <td>Low-CPU serialized FFmpeg pipeline, MD5 checksum verification &amp; auto archive extraction</td>
+                <td>Performance</td>
+                <td><span class="badge badge-done">DONE</span></td>
+              </tr>
+              <tr data-status="done">
+                <td>Universal Windows 7&ndash;11 installer, System Tray background mode &amp; GitHub Auto-Updater</td>
+                <td>Distribution</td>
+                <td><span class="badge badge-done">DONE</span></td>
+              </tr>
+              <tr data-status="done">
+                <td>Live Transfer telemetry graph, custom Windows fonts, icon packs &amp; plugin manifest host</td>
                 <td>UI &amp; UX</td>
-                <td><span class="badge">[DONE]</span></td>
-              </tr>
-              <tr data-status="done">
-                <td>Fonts customizer, speed unit toggle, and icon pack importer</td>
-                <td>Appearance</td>
-                <td><span class="badge">[DONE]</span></td>
-              </tr>
-              <tr data-status="done">
-                <td>Local Plugin Manifest Host and Extensions folder structure</td>
-                <td>Extensibility</td>
-                <td><span class="badge">[DONE]</span></td>
+                <td><span class="badge badge-done">DONE</span></td>
               </tr>
               <tr data-status="next">
-                <td>Sandboxed external script execution for installed resolver plugins</td>
+                <td>Microsoft Store publication and verified Store update channel</td>
+                <td>Distribution</td>
+                <td><span class="badge badge-next">NEXT</span></td>
+              </tr>
+              <tr data-status="next">
+                <td>Sandboxed external script execution for installed site resolver plugins</td>
                 <td>Plugin SDK</td>
-                <td><span class="badge">[NEXT]</span></td>
-              </tr>
-              <tr data-status="next">
-                <td>Live per-slot SVG icon overrides from imported zip icon packs</td>
-                <td>Icon Packs</td>
-                <td><span class="badge">[NEXT]</span></td>
+                <td><span class="badge badge-next">NEXT</span></td>
               </tr>
               <tr data-status="planned">
-                <td>Chrome Web Store, Edge Add-ons, and AMO store registry hooks</td>
-                <td>Distribution</td>
-                <td><span class="badge">[PLANNED]</span></td>
+                <td>Chrome Web Store, Edge Add-ons &amp; Firefox AMO direct extension publishing</td>
+                <td>Extensions</td>
+                <td><span class="badge badge-planned">PLANNED</span></td>
+              </tr>
+              <tr data-status="planned">
+                <td>Live per-slot SVG icon overrides from imported icon pack archives</td>
+                <td>Appearance</td>
+                <td><span class="badge badge-planned">PLANNED</span></td>
               </tr>
             </tbody>
           </table>
@@ -101,9 +126,14 @@
       </section>
     </main>
 
-    <footer>
+    <footer class="narrow">
       <span>ThreadLink Roadmap</span>
-      <span><a href="privacy.html">Privacy</a> · <a href="support.html">Support</a> · See docs/ROADMAP.md</span>
+      <div class="footer-links">
+        <a href="index.html">Overview</a>
+        <a href="plugins.html">Plugins SDK</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="support.html">Support</a>
+      </div>
     </footer>
 
     <script src="app.js"></script>

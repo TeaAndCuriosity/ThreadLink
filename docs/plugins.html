@@ -7,40 +7,47 @@
     <link rel="icon" type="image/svg+xml" href="icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <nav class="site-nav">
       <div class="nav-inner">
         <a class="brand" href="index.html">
-          <img src="icon.svg" alt="" width="22" height="22" />
+          <img src="icon.svg" alt="" width="24" height="24" />
           <span>ThreadLink</span>
         </a>
         <div class="nav-links">
           <a href="index.html">Overview</a>
-          <a href="roadmap.html">Progress</a>
-          <a href="plugins.html">Plugins &amp; SDK</a>
+          <a href="roadmap.html">Roadmap</a>
+          <a href="plugins.html">Plugins</a>
           <a href="privacy.html">Privacy</a>
           <a href="support.html">Support</a>
+          <a class="nav-cta" href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Setup.exe">Download</a>
         </div>
       </div>
     </nav>
 
-    <main>
-      <header class="hero">
+    <main class="narrow">
+      <header class="hero-split">
         <div>
+          <div class="eyebrow" style="margin-bottom: 12px;">
+            <span class="eyebrow-dot" aria-hidden="true"></span>
+            <span>SDK v1</span>
+            <span class="eyebrow-sep">/</span>
+            <span>Extensibility</span>
+          </div>
           <h1>Plugins &amp; Icon Packs</h1>
           <p class="subtitle">
-            Manifest schemas for third-party site resolvers, hooks, and custom UI icon archives.
+            Local manifest schemas for site resolvers, workflow hooks, and custom UI icon archives.
           </p>
         </div>
       </header>
 
-      <section>
-        <div class="actions" style="justify-content: space-between; align-items: center; margin-bottom: 10px;">
-          <h2 style="margin: 0;">Plugin Manifest Schema (<code>plugin.json</code>)</h2>
-          <button type="button" class="btn" data-copy-target="plugin-sample">Copy JSON</button>
+      <section class="compact">
+        <div class="section-head">
+          <h2>Plugin Manifest Schema (<code>plugin.json</code>)</h2>
+          <button type="button" class="btn btn-sm" data-copy-target="plugin-sample">Copy JSON</button>
         </div>
         <div class="card">
           <pre id="plugin-sample" class="code-block">{
@@ -57,12 +64,12 @@
         </div>
       </section>
 
-      <section>
-        <div class="actions" style="justify-content: space-between; align-items: center; margin-bottom: 10px;">
-          <h2 style="margin: 0;">Icon Pack Archive Schema (<code>.zip</code> / <code>pack.json</code>)</h2>
-          <button type="button" class="btn" data-copy-target="pack-sample">Copy JSON</button>
+      <section class="compact">
+        <div class="section-head">
+          <h2>Icon Pack Archive Schema (<code>.zip</code> / <code>pack.json</code>)</h2>
+          <button type="button" class="btn btn-sm" data-copy-target="pack-sample">Copy JSON</button>
         </div>
-        <div class="card">
+        <div class="card card-crimson">
           <pre id="pack-sample" class="code-block">{
   "id": "custom.minimal.icons",
   "name": "Minimal Monochrome Pack",
@@ -78,9 +85,14 @@
       </section>
     </main>
 
-    <footer>
-      <span>ThreadLink SDK v1</span>
-      <span><a href="privacy.html">Privacy</a> · <a href="support.html">Support</a> · app_data_dir/plugins/</span>
+    <footer class="narrow">
+      <span>ThreadLink SDK v1 &middot; <code>%AppData%\com.threadlink.app\plugins\</code></span>
+      <div class="footer-links">
+        <a href="index.html">Overview</a>
+        <a href="roadmap.html">Roadmap</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="support.html">Support</a>
+      </div>
     </footer>
 
     <script src="app.js"></script>

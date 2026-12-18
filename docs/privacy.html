@@ -7,40 +7,47 @@
     <link rel="icon" type="image/svg+xml" href="icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <nav class="site-nav">
       <div class="nav-inner">
         <a class="brand" href="index.html">
-          <img src="icon.svg" alt="" width="22" height="22" />
+          <img src="icon.svg" alt="" width="24" height="24" />
           <span>ThreadLink</span>
         </a>
         <div class="nav-links">
           <a href="index.html">Overview</a>
-          <a href="roadmap.html">Progress</a>
-          <a href="plugins.html">Plugins &amp; SDK</a>
+          <a href="roadmap.html">Roadmap</a>
+          <a href="plugins.html">Plugins</a>
           <a href="privacy.html">Privacy</a>
           <a href="support.html">Support</a>
+          <a class="nav-cta" href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Setup.exe">Download</a>
         </div>
       </div>
     </nav>
 
-    <main>
-      <header class="hero">
+    <main class="narrow">
+      <header class="hero-split">
         <div>
+          <div class="eyebrow" style="margin-bottom: 12px;">
+            <span class="eyebrow-dot" aria-hidden="true"></span>
+            <span>Zero Telemetry</span>
+            <span class="eyebrow-sep">/</span>
+            <span>Effective December 17, 2026</span>
+          </div>
           <h1>Privacy Policy</h1>
           <p class="subtitle">
-            ThreadLink Desktop Application, Microsoft Store Edition, and Browser Extensions — Effective December 17, 2026.
+            ThreadLink Desktop Application, Microsoft Store Edition, and Browser Extensions.
           </p>
         </div>
         <div class="actions">
-          <a class="btn" href="support.html">Support &amp; Terms</a>
+          <a class="btn btn-sm" href="support.html">Support &amp; Terms</a>
         </div>
       </header>
 
-      <section>
+      <section class="compact">
         <h2>1. Zero Telemetry &amp; No Data Collection</h2>
         <div class="card">
           <p class="item-desc">
@@ -49,30 +56,30 @@
         </div>
       </section>
 
-      <section>
+      <section class="compact">
         <h2>2. Local-Only Data Storage</h2>
         <div class="card">
           <p class="item-desc">
-            All download history entries, queue state, user preferences, window bounds, installed plugins, and custom icon packs remain strictly on your local Windows device inside <code>%AppData%\com.threadlink.app\</code> (or inside the local <code>./data/</code> folder when using Portable Edition). Downloaded files are written only to the destination folders you select (defaulting to your Windows <code>Downloads\ThreadLink\</code> directory).
+            All download history entries, queue state, user preferences, window bounds, installed plugins, and custom icon packs remain strictly on your local Windows device inside <code>%AppData%\com.threadlink.app\</code>. Downloaded files are written only to the destination folders you select (defaulting to your Windows <code>Downloads\ThreadLink\</code> directory).
           </p>
         </div>
       </section>
 
-      <section>
+      <section class="compact">
         <h2>3. Network Connections &amp; Permissions</h2>
-        <div class="card">
+        <div class="card card-crimson">
           <p class="item-desc">
             ThreadLink declares standard desktop networking and full-trust desktop capabilities (<code>internetClient</code> and <code>runFullTrust</code>) solely to perform user-requested operations:
           </p>
           <ul class="item-desc" style="margin: 10px 0 0; padding-left: 18px;">
             <li><strong>Direct Downloads &amp; Media Resolution:</strong> Connects only to the URLs and media hosts you choose to download from (including optional header forwarding such as active page <code>Referer</code> when triggered from the browser extension).</li>
-            <li><strong>Optional Update Checks:</strong> Standalone and Portable editions can query GitHub Releases (<code>api.github.com</code>) when you click <em>Check for Updates</em> or leave <em>Check Automatically on Startup</em> enabled in <strong>Options &rarr; About</strong>. You can disable automatic startup checks at any time. Microsoft Store installs receive updates exclusively through the Microsoft Store.</li>
+            <li><strong>Optional Update Checks:</strong> Standalone installations can query GitHub Releases (<code>api.github.com</code>) when you click <em>Check for Updates</em> or leave <em>Check Automatically on Startup</em> enabled in <strong>Options &rarr; About</strong>. You can disable automatic startup checks at any time. Microsoft Store installs receive updates exclusively through the Microsoft Store.</li>
             <li><strong>Plugin Sources:</strong> Only fetches external plugin manifests when you explicitly paste a plugin source URL or import a file inside the Plugins manager.</li>
           </ul>
         </div>
       </section>
 
-      <section>
+      <section class="compact">
         <h2>4. Browser Extensions (Chrome, Edge &amp; Firefox)</h2>
         <div class="card">
           <p class="item-desc">
@@ -81,7 +88,7 @@
         </div>
       </section>
 
-      <section>
+      <section class="compact">
         <h2>5. Children&apos;s Privacy &amp; Contact</h2>
         <div class="card">
           <p class="item-desc">
@@ -94,9 +101,13 @@
       </section>
     </main>
 
-    <footer>
-      <span>ThreadLink Privacy Policy</span>
-      <span>Zero Telemetry · Local-First Architecture</span>
+    <footer class="narrow">
+      <span>ThreadLink Privacy Policy &middot; Local-First Architecture</span>
+      <div class="footer-links">
+        <a href="index.html">Overview</a>
+        <a href="roadmap.html">Roadmap</a>
+        <a href="support.html">Support &amp; Terms</a>
+      </div>
     </footer>
 
     <script src="app.js"></script>

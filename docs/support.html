@@ -7,70 +7,75 @@
     <link rel="icon" type="image/svg+xml" href="icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <nav class="site-nav">
       <div class="nav-inner">
         <a class="brand" href="index.html">
-          <img src="icon.svg" alt="" width="22" height="22" />
+          <img src="icon.svg" alt="" width="24" height="24" />
           <span>ThreadLink</span>
         </a>
         <div class="nav-links">
           <a href="index.html">Overview</a>
-          <a href="roadmap.html">Progress</a>
-          <a href="plugins.html">Plugins &amp; SDK</a>
+          <a href="roadmap.html">Roadmap</a>
+          <a href="plugins.html">Plugins</a>
           <a href="privacy.html">Privacy</a>
           <a href="support.html">Support</a>
+          <a class="nav-cta" href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Setup.exe">Download</a>
         </div>
       </div>
     </nav>
 
-    <main>
-      <header class="hero">
+    <main class="narrow">
+      <header class="hero-split">
         <div>
+          <div class="eyebrow" style="margin-bottom: 12px;">
+            <span class="eyebrow-dot" aria-hidden="true"></span>
+            <span>Help &amp; Compliance</span>
+          </div>
           <h1>Support &amp; Terms of Use</h1>
           <p class="subtitle">
-            Help channels, system requirements, Microsoft Store release notes, and acceptable-use policies for ThreadLink.
+            Help channels, system requirements, Microsoft Store identity details, and acceptable-use terms for ThreadLink.
           </p>
         </div>
         <div class="actions">
-          <a class="btn btn-primary" href="https://github.com/TeaAndCuriosity/ThreadLink/issues">Open GitHub Issue</a>
-          <a class="btn" href="privacy.html">Privacy Policy</a>
+          <a class="btn btn-primary btn-sm" href="https://github.com/TeaAndCuriosity/ThreadLink/issues">Open GitHub Issue</a>
+          <a class="btn btn-sm" href="privacy.html">Privacy Policy</a>
         </div>
       </header>
 
-      <section>
+      <section class="compact">
         <h2>1. Technical Support &amp; Bug Reports</h2>
         <div class="grid">
           <div class="card">
             <p class="item-title">GitHub Issues &amp; Releases</p>
             <p class="item-desc">
-              Report bugs, download issues, or feature requests at <a href="https://github.com/TeaAndCuriosity/ThreadLink/issues">github.com/TeaAndCuriosity/ThreadLink/issues</a> or download updates from <a href="https://github.com/TeaAndCuriosity/ThreadLink/releases">GitHub Releases</a>.
+              Report bugs, download issues, or feature requests at <a href="https://github.com/TeaAndCuriosity/ThreadLink/issues">github.com/TeaAndCuriosity/ThreadLink/issues</a> or download the latest universal setup from <a href="https://github.com/TeaAndCuriosity/ThreadLink/releases">GitHub Releases</a>.
             </p>
           </div>
-          <div class="card">
+          <div class="card card-crimson">
             <p class="item-title">Microsoft Store Edition</p>
             <p class="item-desc">
-              Package Identity: <code>nishantkumrmishra.ThreadLink</code> · Store ID: <code>9PFF8G3PQ4C0</code>. Store installs receive verified updates automatically through the Microsoft Store app.
+              Package Identity: <code>nishantkumrmishra.ThreadLink</code> &middot; Store ID: <code>9PFF8G3PQ4C0</code>. Store installs receive verified updates automatically through the Microsoft Store app.
             </p>
           </div>
         </div>
       </section>
 
-      <section>
+      <section class="compact">
         <h2>2. System Requirements</h2>
         <div class="card">
           <ul class="item-desc" style="margin: 0; padding-left: 18px;">
             <li><strong>Universal Windows Setup (<code>ThreadLink-Setup.exe</code>):</strong> Windows 7, Windows 8, Windows 8.1, Windows 10, or Windows 11, 64-bit (x64). Bundles all required runtimes, <code>ffmpeg</code>, <code>yt-dlp</code>, and browser extensions.</li>
             <li><strong>Microsoft Store Edition:</strong> Windows 10 (version 1809 / build 17763) or Windows 11, 64-bit (x64).</li>
-            <li><strong>Browser Extensions:</strong> Companion MV3 extensions bundled inside the installer and available standalone via <code>ThreadLink-Browser-Extensions.zip</code> for Chrome, Edge, and Firefox.</li>
+            <li><strong>Browser Extensions:</strong> Companion MV3 extensions bundled inside the installer and available standalone via <a href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Browser-Extensions.zip"><code>ThreadLink-Browser-Extensions.zip</code></a> for Chrome, Edge, and Firefox.</li>
           </ul>
         </div>
       </section>
 
-      <section>
+      <section class="compact">
         <h2>3. Terms of Use &amp; Third-Party Attribution</h2>
         <div class="card">
           <p class="item-desc">
@@ -83,9 +88,13 @@
       </section>
     </main>
 
-    <footer>
-      <span>ThreadLink Support &amp; Compliance</span>
-      <span>Package ID: nishantkumrmishra.ThreadLink</span>
+    <footer class="narrow">
+      <span>ThreadLink Support &amp; Compliance &middot; Package ID: <code>nishantkumrmishra.ThreadLink</code></span>
+      <div class="footer-links">
+        <a href="index.html">Overview</a>
+        <a href="roadmap.html">Roadmap</a>
+        <a href="privacy.html">Privacy</a>
+      </div>
     </footer>
 
     <script src="app.js"></script>
