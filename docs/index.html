@@ -1,14 +1,15 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ThreadLink — Multi-Threaded Download Manager for Windows</title>
-    <meta name="description" content="Fast, minimal multi-threaded download manager for Windows 7 through 11 built with Tauri 2, Rust, and React — featuring a native YouTube video & playlist engine and 1-click browser extensions." />
+    <meta name="description" content="Minimal, fast multi-threaded download manager for Windows 7 through 11 built with Tauri 2, Rust, and React." />
     <link rel="icon" type="image/svg+xml" href="icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <script>try{var t=localStorage.getItem("threadlink-docs-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
@@ -18,14 +19,23 @@
           <img src="icon.svg" alt="" width="24" height="24" />
           <span>ThreadLink</span>
         </a>
+
         <div class="nav-links">
           <a href="index.html">Overview</a>
           <a href="roadmap.html">Roadmap</a>
           <a href="plugins.html">Plugins</a>
           <a href="privacy.html">Privacy</a>
           <a href="support.html">Support</a>
-          <a class="nav-cta" href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Setup.exe">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M0 0h11.4v11.4H0zm12.6 0H24v11.4H12.6zM0 12.6h11.4V24H0zm12.6 0H24V24H12.6z"/></svg>
+        </div>
+
+        <div class="nav-right">
+          <button type="button" class="theme-toggle" data-toggle-theme aria-label="Switch Light or Dark Mode">
+            <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+            <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <span data-theme-label>Light</span>
+          </button>
+          <a class="nav-download" href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Setup.exe">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M0 0h11.4v11.4H0zm12.6 0H24v11.4H12.6zM0 12.6h11.4V24H0zm12.6 0H24V24H12.6z"/></svg>
             Download
           </a>
         </div>
@@ -33,20 +43,21 @@
     </nav>
 
     <main>
-      <header class="hero">
+      <!-- Centered Minimal Hero -->
+      <header class="hero-center">
         <div class="eyebrow">
           <span class="eyebrow-dot" aria-hidden="true"></span>
           <span data-live-version>v0.1.0-beta.5</span>
-          <span class="eyebrow-sep">/</span>
+          <span>&middot;</span>
           <span>Windows 7 &ndash; 11 Universal Setup</span>
         </div>
 
         <h1 class="hero-title">
-          Multi-threaded downloads, <span class="accent-gradient">engineered in Rust.</span>
+          Downloads, <span class="accent">fast and native.</span>
         </h1>
 
         <p class="subtitle">
-          A fast, local-first Windows download manager built with Tauri 2, Tokio, and React &mdash; combining 4x&ndash;16x HTTP range acceleration, a pure-Rust YouTube video &amp; playlist engine, and 1-click Chrome, Edge, and Firefox capture.
+          A focused, local-first Windows download manager built in Rust &amp; Tauri 2 &mdash; with multi-threaded acceleration, a native YouTube engine, and 1-click browser extensions.
         </p>
 
         <div class="actions">
@@ -54,202 +65,263 @@
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M0 0h11.4v11.4H0zm12.6 0H24v11.4H12.6zM0 12.6h11.4V24H0zm12.6 0H24V24H12.6z"/></svg>
             Download for Windows
           </a>
-          <a class="btn btn-crimson" href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Browser-Extensions.zip">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.4 14.9A9 9 0 1 1 9.1 4.6"/><path d="M12 2v6l3 3"/><circle cx="18" cy="6" r="3"/></svg>
+          <a class="btn btn-red-outline" href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Browser-Extensions.zip">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><line x1="21.17" y1="8" x2="12" y2="8"/><line x1="3.95" y1="6.06" x2="8.54" y2="14"/><line x1="10.88" y1="21.94" x2="15.46" y2="14"/></svg>
             Browser Extensions
           </a>
           <a class="btn" href="https://github.com/TeaAndCuriosity/ThreadLink">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>
-            Source Code
+            GitHub
           </a>
         </div>
 
-        <div class="hero-meta">
-          <span>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-            Windows 7 / 8 / 8.1 / 10 / 11 (x64)
-          </span>
-          <span class="meta-red">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-            Zero Telemetry &middot; Local-First
-          </span>
-          <span>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            All Runtimes &amp; Extensions Bundled
-          </span>
-        </div>
+        <p class="hero-note">
+          One setup works on Windows 7, 8, 8.1, 10 &amp; 11 (x64) &middot; Zero telemetry &middot; All dependencies included
+        </p>
       </header>
 
-      <!-- Real Software UI Experience Showcase -->
-      <section class="compact" style="margin-top: 8px;" aria-label="ThreadLink Software UI Showcase">
-        <div class="shot-tabs" role="tablist" aria-label="Choose software screen">
-          <button type="button" class="shot-tab is-active" data-shot-src="assets/ui-dark-manager.png" data-shot-title="Dark Mode Download Manager" data-shot-desc="Fluent charcoal workspace with inline transfer sparklines, 8x thread tracking, categories, and quick row actions.">
-            <span class="shot-tab-dot" aria-hidden="true"></span>
+      <!-- Hero Transparent Cutout Window + Interactive Light/Dark Switch -->
+      <div class="hero-stage">
+        <div class="mode-pill" role="group" aria-label="Preview Dark or Light interface">
+          <button type="button" data-set-theme="dark">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
             Dark Mode
           </button>
-          <button type="button" class="shot-tab" data-shot-src="assets/ui-live-transfer.png" data-shot-title="Live Transfer Telemetry & Segment View" data-shot-desc="Real-time Smooth/Step throughput graph, peak speed metrics, multi-segment progress bar, and per-connection rows.">
-            <span class="shot-tab-dot" aria-hidden="true"></span>
-            Live Transfer
-          </button>
-          <button type="button" class="shot-tab" data-shot-src="assets/ui-youtube-extension.png" data-shot-title="Browser Extension — 4K & Audio Picker" data-shot-desc="1-click YouTube quality dropdown (2160p 4K, 1440p, 1080p, MP3, M4A) with exact file sizes sent directly to ThreadLink.">
-            <span class="shot-tab-dot" aria-hidden="true"></span>
-            Browser Extension
-          </button>
-          <button type="button" class="shot-tab" data-shot-src="assets/ui-appearance-options.png" data-shot-title="Appearance & Customization" data-shot-desc="Switch Light/Dark/System theme, 6 accent colors, Rounded or Sharp corners, Manrope or system fonts, and custom icon packs.">
-            <span class="shot-tab-dot" aria-hidden="true"></span>
-            Customization
-          </button>
-          <button type="button" class="shot-tab" data-shot-src="assets/ui-light-manager.png" data-shot-title="Light Mode Download Manager" data-shot-desc="Crisp Windows 11 native Light interface with auto-categorized folders and clean table telemetry.">
-            <span class="shot-tab-dot" aria-hidden="true"></span>
+          <button type="button" data-set-theme="light">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
             Light Mode
           </button>
-          <button type="button" class="shot-tab" data-shot-src="assets/ui-add-download.png" data-shot-title="Quick Add URL & Clipboard Auto-Paste" data-shot-desc="Instant clipboard URL detection for direct files, videos, playlists, and channels with custom destination support.">
-            <span class="shot-tab-dot" aria-hidden="true"></span>
-            Quick Add
-          </button>
         </div>
 
-        <div class="app-showcase">
-          <div class="shot-stage">
-            <img id="shot-stage-img" class="shot-stage-img" src="assets/ui-dark-manager.png" alt="Dark Mode Download Manager" />
-            <div class="shot-caption-bar">
-              <div>
-                <p id="shot-caption-title" class="shot-caption-title">Dark Mode Download Manager</p>
-                <p id="shot-caption-desc" class="shot-caption-desc">Fluent charcoal workspace with inline transfer sparklines, 8x thread tracking, categories, and quick row actions.</p>
+        <div class="floating-shot">
+          <img class="only-dark" src="assets/app-manager-dark.png" alt="ThreadLink Dark Mode Download Manager" />
+          <img class="only-light" src="assets/app-manager-light.png" alt="ThreadLink Light Mode Download Manager" />
+        </div>
+      </div>
+
+      <!-- Focused Feature Experience -->
+      <div class="features-wrap">
+        <!-- Feature 1: Live Transfer Telemetry -->
+        <section class="feature-row">
+          <div class="feature-copy">
+            <span class="feature-kicker">Multi-Segment Engine</span>
+            <h2 class="feature-title">Watch every connection stream in real time.</h2>
+            <p class="feature-desc">
+              Split downloads across 4x to 16x concurrent HTTP range workers in Rust. Inspect per-thread progress, peak throughput, and Smooth or Step live speed curves from a clean floating transfer window.
+            </p>
+            <ul class="feature-points">
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                Live token-bucket Global Speed Limit &amp; clean pause/resume
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                Automatic MD5/size checksum verification &amp; archive extraction
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                Clean temp <code>.part</code> staging with automatic cancel cleanup
+              </li>
+            </ul>
+          </div>
+
+          <div class="feature-visual">
+            <div class="floating-shot only-light">
+              <img src="assets/app-live-transfer-light.png" alt="ThreadLink Live Transfer Telemetry (Light Mode)" />
+            </div>
+            <div class="shot-slot only-dark">
+              <div class="shot-slot-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
               </div>
-              <button type="button" id="shot-open-lightbox" class="btn btn-sm">Expand View</button>
+              <p class="shot-slot-title">Dark Mode Live Transfer Screenshot</p>
+              <p class="shot-slot-hint">Reserved for the Dark Mode Live Transfer telemetry window.</p>
+              <span class="shot-slot-file">docs/assets/app-live-transfer-dark.png</span>
+              <button type="button" class="btn btn-sm" data-set-theme="light" style="margin-top: 6px;">Preview Light Mode</button>
             </div>
           </div>
-        </div>
+        </section>
 
-        <div class="shot-thumbs" aria-label="Screenshot thumbnails">
-          <button type="button" class="shot-thumb is-active" data-shot-src="assets/ui-dark-manager.png" data-shot-title="Dark Mode Download Manager" data-shot-desc="Fluent charcoal workspace with inline transfer sparklines, 8x thread tracking, categories, and quick row actions.">
-            <img src="assets/ui-dark-manager.png" alt="Dark Mode preview" loading="lazy" />
-            <span>Dark Mode</span>
-          </button>
-          <button type="button" class="shot-thumb" data-shot-src="assets/ui-live-transfer.png" data-shot-title="Live Transfer Telemetry & Segment View" data-shot-desc="Real-time Smooth/Step throughput graph, peak speed metrics, multi-segment progress bar, and per-connection rows.">
-            <img src="assets/ui-live-transfer.png" alt="Live Transfer preview" loading="lazy" />
-            <span>Live Transfer</span>
-          </button>
-          <button type="button" class="shot-thumb" data-shot-src="assets/ui-youtube-extension.png" data-shot-title="Browser Extension — 4K & Audio Picker" data-shot-desc="1-click YouTube quality dropdown (2160p 4K, 1440p, 1080p, MP3, M4A) with exact file sizes sent directly to ThreadLink.">
-            <img src="assets/ui-youtube-extension.png" alt="Browser Extension preview" loading="lazy" />
-            <span>Extension 4K</span>
-          </button>
-          <button type="button" class="shot-thumb" data-shot-src="assets/ui-appearance-options.png" data-shot-title="Appearance & Customization" data-shot-desc="Switch Light/Dark/System theme, 6 accent colors, Rounded or Sharp corners, Manrope or system fonts, and custom icon packs.">
-            <img src="assets/ui-appearance-options.png" alt="Appearance Options preview" loading="lazy" />
-            <span>Customization</span>
-          </button>
-          <button type="button" class="shot-thumb" data-shot-src="assets/ui-light-manager.png" data-shot-title="Light Mode Download Manager" data-shot-desc="Crisp Windows 11 native Light interface with auto-categorized folders and clean table telemetry.">
-            <img src="assets/ui-light-manager.png" alt="Light Mode preview" loading="lazy" />
-            <span>Light Mode</span>
-          </button>
-          <button type="button" class="shot-thumb" data-shot-src="assets/ui-add-download.png" data-shot-title="Quick Add URL & Clipboard Auto-Paste" data-shot-desc="Instant clipboard URL detection for direct files, videos, playlists, and channels with custom destination support.">
-            <img src="assets/ui-add-download.png" alt="Quick Add preview" loading="lazy" />
-            <span>Quick Add</span>
-          </button>
-        </div>
-      </section>
+        <!-- Feature 2: 1-Click Browser Extension -->
+        <section class="feature-row is-reverse">
+          <div class="feature-copy">
+            <span class="feature-kicker is-red">Browser Extensions v0.2.2</span>
+            <h2 class="feature-title">Pick 4K video, audio, playlists, or whole channels in one click.</h2>
+            <p class="feature-desc">
+              Companion Manifest V3 extensions for Chrome, Edge, and Firefox detect streams automatically and hand them off over local loopback to ThreadLink with exact resolution and file size labels.
+            </p>
+            <ul class="feature-points is-red">
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                Direct 4K (2160p), 1440p, 1080p, MP3 &amp; M4A player overlay
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                1-click Download Playlist &amp; Download Channel (Videos / Shorts / Streams)
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                Minimizes cleanly to the Windows System Tray for background capture
+              </li>
+            </ul>
+          </div>
 
+          <div class="feature-visual">
+            <div class="floating-shot only-light">
+              <img src="assets/app-extension-light.png" alt="ThreadLink Browser Extension 4K & Audio Picker" />
+            </div>
+            <div class="shot-slot only-dark">
+              <div class="shot-slot-icon is-red">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+              </div>
+              <p class="shot-slot-title">Dark Mode Browser Extension Screenshot</p>
+              <p class="shot-slot-hint">Reserved for YouTube Dark Theme with the ThreadLink Download Video dropdown open.</p>
+              <span class="shot-slot-file">docs/assets/app-extension-dark.png</span>
+              <button type="button" class="btn btn-sm" data-set-theme="light" style="margin-top: 6px;">Preview Light Mode</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Feature 3: Native Playlist & Multi-Format Picker (Empty Slot for Both Modes) -->
+        <section class="feature-row">
+          <div class="feature-copy">
+            <span class="feature-kicker">Pure-Rust Native Engine</span>
+            <h2 class="feature-title">Batch playlists in under a second. Any format you need.</h2>
+            <p class="feature-desc">
+              Copy a playlist or video link and ThreadLink indexes it natively in Rust (~500ms) with lookahead pre-warming, serialized low-CPU FFmpeg conversion, and automatic <code>yt-dlp</code> fallback across 1,000+ sites.
+            </p>
+            <ul class="feature-points">
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                Audio: M4A (Native), MP3 VBR, MP3 320k, OPUS, FLAC, WAV &amp; OGG
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                Video: MP4, MKV &amp; WEBM up to 2160p 4K
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                Automatic duplicate detection skips already-downloaded tracks
+              </li>
+            </ul>
+          </div>
+
+          <div class="feature-visual">
+            <div class="shot-slot only-dark">
+              <div class="shot-slot-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+              </div>
+              <p class="shot-slot-title">Dark Mode Playlist &amp; Format Picker</p>
+              <p class="shot-slot-hint">Reserved for the Download Video / Playlist window showing 7+ tracks and audio/video format options.</p>
+              <span class="shot-slot-file">docs/assets/app-playlist-dark.png</span>
+            </div>
+
+            <div class="shot-slot only-light">
+              <div class="shot-slot-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+              </div>
+              <p class="shot-slot-title">Light Mode Playlist &amp; Format Picker</p>
+              <p class="shot-slot-hint">Reserved for the Download Video / Playlist window showing 7+ tracks and audio/video format options.</p>
+              <span class="shot-slot-file">docs/assets/app-playlist-light.png</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Feature 4: Customization (Themes, Accent Colors, Fonts, Icon Packs) -->
+        <section class="feature-row is-reverse">
+          <div class="feature-copy">
+            <span class="feature-kicker is-red">Personalize Everything</span>
+            <h2 class="feature-title">Make it look native to your desktop.</h2>
+            <p class="feature-desc">
+              Switch between Light, Dark, or Windows System theme, pick from 6 accent colors, choose Rounded or Sharp classic corners, change the interface typeface, or drop in custom icon packs.
+            </p>
+            <ul class="feature-points is-red">
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                Bundled Manrope typeface or any font installed on Windows
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                Importable <code>.zip</code> / <code>.json</code> icon packs &amp; local site resolver plugins
+              </li>
+            </ul>
+          </div>
+
+          <div class="feature-visual">
+            <div class="floating-shot only-light">
+              <img src="assets/app-options-light.png" alt="ThreadLink Options — Appearance & Customization (Light Mode)" />
+            </div>
+            <div class="shot-slot only-dark">
+              <div class="shot-slot-icon is-red">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </div>
+              <p class="shot-slot-title">Dark Mode Appearance Options</p>
+              <p class="shot-slot-hint">Reserved for the Dark Mode Options &rarr; Appearance dialog.</p>
+              <span class="shot-slot-file">docs/assets/app-options-dark.png</span>
+              <button type="button" class="btn btn-sm" data-set-theme="light" style="margin-top: 6px;">Preview Light Mode</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Feature 5: Quick Add & Clipboard Auto-Paste -->
+        <section class="feature-row">
+          <div class="feature-copy">
+            <span class="feature-kicker">Effortless Workflow</span>
+            <h2 class="feature-title">Copy a link. Hit download. Done.</h2>
+            <p class="feature-desc">
+              Press <code>Ctrl+N</code> and ThreadLink auto-pastes any URL from your clipboard &mdash; ignoring passwords or plain text &mdash; and routes files straight into smart categories like Videos, Rhythm, Programs, and Archive.
+            </p>
+          </div>
+
+          <div class="feature-visual">
+            <div class="floating-shot only-light">
+              <img class="is-compact" src="assets/app-add-url-light.png" alt="ThreadLink Add New Download Dialog (Light Mode)" />
+            </div>
+            <div class="shot-slot only-dark" style="min-height: 230px;">
+              <div class="shot-slot-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </div>
+              <p class="shot-slot-title">Dark Mode Quick Add Dialog</p>
+              <p class="shot-slot-hint">Reserved for the Dark Mode Add New Download dialog.</p>
+              <span class="shot-slot-file">docs/assets/app-add-url-dark.png</span>
+              <button type="button" class="btn btn-sm" data-set-theme="light" style="margin-top: 6px;">Preview Light Mode</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Minimal Bottom Download Band -->
+      <div class="cta-band">
+        <h2>Ready for faster Windows downloads?</h2>
+        <p>
+          One universal setup works on Windows 7, 8, 8.1, 10, and 11 with all runtimes and browser extensions included.
+        </p>
+        <div class="actions">
+          <a class="btn btn-primary" href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Setup.exe">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M0 0h11.4v11.4H0zm12.6 0H24v11.4H12.6zM0 12.6h11.4V24H0zm12.6 0H24V24H12.6z"/></svg>
+            Download ThreadLink-Setup.exe
+          </a>
+          <a class="btn" href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Browser-Extensions.zip">
+            Browser Extensions (ZIP)
+          </a>
+        </div>
+      </div>
+
+      <!-- Click-to-Zoom Lightbox -->
       <div id="shot-lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Fullscreen screenshot viewer">
         <div class="lightbox-inner">
-          <img id="shot-lightbox-img" src="assets/ui-dark-manager.png" alt="ThreadLink Screenshot" />
+          <img id="shot-lightbox-img" src="assets/app-manager-dark.png" alt="ThreadLink Screenshot" />
           <div class="lightbox-bar">
-            <span id="shot-lightbox-label">Dark Mode Download Manager</span>
+            <span id="shot-lightbox-label"></span>
             <button type="button" id="shot-close-lightbox" class="btn btn-sm">Close (Esc)</button>
           </div>
         </div>
       </div>
-
-      <!-- Core Capabilities -->
-      <section>
-        <div class="section-head">
-          <h2>Built for Speed &amp; Control</h2>
-          <span class="section-kicker">Architecture</span>
-        </div>
-
-        <div class="grid">
-          <div class="card">
-            <div class="card-icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-            </div>
-            <p class="item-title">Multi-Segment Rust Engine</p>
-            <p class="item-desc">
-              Splits HTTP Range transfers across 4x to 16x concurrent workers in Tokio with live speed limiting, MD5/size checksum verification, automatic archive extraction, and clean <code>.part</code> staging.
-            </p>
-          </div>
-
-          <div class="card card-crimson">
-            <div class="card-icon is-red">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-            </div>
-            <p class="item-title">Native Media Engine &amp; Formats</p>
-            <p class="item-desc">
-              Pure-Rust YouTube video and playlist resolver (~400ms lookup) with automatic <code>yt-dlp</code> fallback across 1,000+ hosts. Exports MP4, MKV, WEBM, M4A, MP3 (VBR / 320k), OPUS, FLAC, WAV, and OGG.
-            </p>
-          </div>
-
-          <div class="card card-crimson">
-            <div class="card-icon is-red">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-            </div>
-            <p class="item-title">1-Click Browser Extensions</p>
-            <p class="item-desc">
-              Manifest V3 extensions for Chrome, Edge, and Firefox capture downloads over local loopback and add 1-click Video, Audio, Playlist, and Channel (Videos / Shorts / Streams) download menus.
-            </p>
-          </div>
-
-          <div class="card">
-            <div class="card-icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-            </div>
-            <p class="item-title">Low-CPU &amp; Live Telemetry</p>
-            <p class="item-desc">
-              Serialized low-priority FFmpeg conversion keeps CPU usage quiet while active streams keep downloading, paired with a 60-second transfer graph, custom Windows fonts, icon packs, and JSON plugins.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <!-- Quick Start -->
-      <section>
-        <div class="section-head">
-          <h2>Get Started in Seconds</h2>
-          <span class="section-kicker">Universal Setup</span>
-        </div>
-
-        <div class="install-strip">
-          <div class="card">
-            <span class="step-num">01</span>
-            <p class="item-title">Install ThreadLink</p>
-            <p class="item-desc">
-              Run <a href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Setup.exe"><code>ThreadLink-Setup.exe</code></a> on Windows 7, 8, 8.1, 10, or 11. All runtimes, <code>ffmpeg</code>, <code>yt-dlp</code>, and extensions are bundled.
-            </p>
-          </div>
-
-          <div class="card card-crimson">
-            <span class="step-num is-red">02</span>
-            <p class="item-title">Load Browser Extension</p>
-            <p class="item-desc">
-              Open <code>Devices &rarr; Open Folder</code> inside ThreadLink (or extract <a href="https://github.com/TeaAndCuriosity/ThreadLink/releases/latest/download/ThreadLink-Browser-Extensions.zip"><code>ThreadLink-Browser-Extensions.zip</code></a>) and load it in Chrome, Edge, or Firefox.
-            </p>
-          </div>
-
-          <div class="card">
-            <span class="step-num">03</span>
-            <p class="item-title">Stay Updated Automatically</p>
-            <p class="item-desc">
-              ThreadLink runs quietly in the Windows System Tray and checks GitHub Releases automatically via <code>Options &rarr; About</code>.
-            </p>
-          </div>
-        </div>
-      </section>
     </main>
 
     <footer>
       <span>ThreadLink &middot; Local-First Windows Download Manager</span>
       <div class="footer-links">
         <a href="roadmap.html">Roadmap</a>
-        <a href="plugins.html">Plugins SDK</a>
+        <a href="plugins.html">Plugins</a>
         <a href="privacy.html">Privacy Policy</a>
         <a href="support.html">Support &amp; Terms</a>
         <a href="https://github.com/TeaAndCuriosity/ThreadLink/releases">Releases</a>

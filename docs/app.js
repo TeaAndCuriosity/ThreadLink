@@ -1,6 +1,46 @@
 // Shared ThreadLink documentation site behavior
 (function () {
-  // 1. Highlight active nav link
+  const THEME_KEY = "threadlink-docs-theme";
+
+  const applyTheme = (theme) => {
+    const normalized = theme === "light" ? "light" : "dark";
+    document.documentElement.setAttribute("data-theme", normalized);
+    try {
+      localStorage.setItem(THEME_KEY, normalized);
+    } catch {
+      // Ignore storage errors
+    }
+    document.querySelectorAll("[data-theme-label]").forEach((el) => {
+      el.textContent = normalized === "dark" ? "Light" : "Dark";
+    });
+  };
+
+  // Initialize saved theme (defaults to dark)
+  let saved = "dark";
+  try {
+    const stored = localStorage.getItem(THEME_KEY);
+    if (stored === "light" || stored === "dark") saved = stored;
+  } catch {
+    // Default dark
+  }
+  applyTheme(saved);
+
+  // Navbar toggle button
+  document.querySelectorAll("[data-toggle-theme]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const current = document.documentElement.getAttribute("data-theme") || "dark";
+      applyTheme(current === "dark" ? "light" : "dark");
+    });
+  });
+
+  // Explicit theme selector pills (Hero Light/Dark switcher + placeholder quick-preview links)
+  document.querySelectorAll("[data-set-theme]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyTheme(btn.getAttribute("data-set-theme"));
+    });
+  });
+
+  // Highlight active nav link
   const currentFile = (location.pathname.split("/").pop() || "index.html").toLowerCase();
   document.querySelectorAll(".nav-links a").forEach((link) => {
     const href = (link.getAttribute("href") || "").toLowerCase();
@@ -9,64 +49,34 @@
     }
   });
 
-  // 2. Real Software UI Screenshot Showcase + Lightbox (index.html)
-  const shotTriggers = document.querySelectorAll("[data-shot-src]");
-  const stageImg = document.getElementById("shot-stage-img");
-  const stageTitle = document.getElementById("shot-caption-title");
-  const stageDesc = document.getElementById("shot-caption-desc");
+  // Click-to-zoom lightbox on any floating transparent screenshot
   const lightbox = document.getElementById("shot-lightbox");
   const lightboxImg = document.getElementById("shot-lightbox-img");
   const lightboxLabel = document.getElementById("shot-lightbox-label");
-  const lightboxOpenBtn = document.getElementById("shot-open-lightbox");
-  const lightboxCloseBtn = document.getElementById("shot-close-lightbox");
+  const lightboxClose = document.getElementById("shot-close-lightbox");
 
-  if (shotTriggers.length > 0 && stageImg) {
-    const activateShot = (src, title, desc) => {
-      stageImg.src = src;
-      stageImg.alt = title;
-      if (stageTitle) stageTitle.textContent = title;
-      if (stageDesc) stageDesc.textContent = desc;
-      shotTriggers.forEach((el) => {
-        el.classList.toggle("is-active", el.getAttribute("data-shot-src") === src);
-      });
-    };
+  if (lightbox && lightboxImg) {
+    const close = () => lightbox.classList.remove("is-open");
 
-    shotTriggers.forEach((el) => {
-      el.addEventListener("click", () => {
-        activateShot(
-          el.getAttribute("data-shot-src") || "",
-          el.getAttribute("data-shot-title") || "",
-          el.getAttribute("data-shot-desc") || ""
-        );
+    document.querySelectorAll(".floating-shot img").forEach((img) => {
+      img.addEventListener("click", () => {
+        lightboxImg.src = img.currentSrc || img.src;
+        lightboxImg.alt = img.alt || "ThreadLink Screenshot";
+        if (lightboxLabel) lightboxLabel.textContent = img.alt || "";
+        lightbox.classList.add("is-open");
       });
     });
 
-    const openLightbox = () => {
-      if (!lightbox || !lightboxImg) return;
-      lightboxImg.src = stageImg.src;
-      lightboxImg.alt = stageImg.alt;
-      if (lightboxLabel && stageTitle) lightboxLabel.textContent = stageTitle.textContent;
-      lightbox.classList.add("is-open");
-    };
-
-    const closeLightbox = () => {
-      if (lightbox) lightbox.classList.remove("is-open");
-    };
-
-    stageImg.addEventListener("click", openLightbox);
-    if (lightboxOpenBtn) lightboxOpenBtn.addEventListener("click", openLightbox);
-    if (lightboxCloseBtn) lightboxCloseBtn.addEventListener("click", closeLightbox);
-    if (lightbox) {
-      lightbox.addEventListener("click", (e) => {
-        if (e.target === lightbox) closeLightbox();
-      });
-    }
+    if (lightboxClose) lightboxClose.addEventListener("click", close);
+    lightbox.addEventListener("click", (e) => {
+      if (e.target === lightbox) close();
+    });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closeLightbox();
+      if (e.key === "Escape") close();
     });
   }
 
-  // 4. Live latest release version tag from GitHub API (falls back gracefully)
+  // Live latest release version tag from GitHub API
   const versionEls = document.querySelectorAll("[data-live-version]");
   if (versionEls.length > 0 && location.protocol.startsWith("http")) {
     fetch("https://api.github.com/repos/TeaAndCuriosity/ThreadLink/releases/latest", {
@@ -80,12 +90,10 @@
           });
         }
       })
-      .catch(() => {
-        // Keep static fallback version
-      });
+      .catch(() => {});
   }
 
-  // 5. Milestone status filter (roadmap.html)
+  // Milestone status filter (roadmap.html)
   const filterBtns = document.querySelectorAll("[data-filter]");
   const rows = document.querySelectorAll("tr[data-status]");
   filterBtns.forEach((btn) => {
@@ -93,7 +101,6 @@
       const target = btn.getAttribute("data-filter");
       filterBtns.forEach((b) => b.classList.remove("is-active"));
       btn.classList.add("is-active");
-
       rows.forEach((row) => {
         const status = row.getAttribute("data-status");
         row.style.display = target === "all" || target === status ? "" : "none";
@@ -101,7 +108,7 @@
     });
   });
 
-  // 6. Copy JSON helper (plugins.html)
+  // Copy JSON helper (plugins.html)
   document.querySelectorAll("[data-copy-target]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const id = btn.getAttribute("data-copy-target");
@@ -114,9 +121,7 @@
         setTimeout(() => {
           btn.textContent = prev;
         }, 1400);
-      } catch {
-        // Ignore clipboard errors in restricted contexts
-      }
+      } catch {}
     });
   });
 })();
